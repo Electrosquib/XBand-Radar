@@ -113,7 +113,10 @@ def _backproject_core(
                 img[yi, xi] += val
 
     img = np.abs(img)
-    img = np.nan_to_num(img, nan=0.0, posinf=0.0, neginf=0.0)
+    for i in range(img.shape[0]):
+        for j in range(img.shape[1]):
+            if not np.isfinite(img[i, j]):
+                img[i, j] = 0.0
     img /= len(range_profiles)
     if output_db:
         peak = np.max(img)
@@ -124,7 +127,7 @@ def _backproject_core(
                 img = np.full_like(img, -120.0)
         else:
             img = 20.0 * np.log10(img + 1e-12)
-        img = np.nan_to_num(img, nan=-120.0, posinf=0.0, neginf=-120.0)
+        # img = np.nan_to_num(img, nan=-120.0, posinf=0.0, neginf=-120.0)
 
     if flip_lr:
         img = np.fliplr(img)
@@ -223,6 +226,8 @@ def backproject(
     corrected_profiles = _calibrated_profiles(
         range_profiles, calibration_file
     )
+    if phase_error is None:
+        phase_error = np.zeros(positions.shape[0], dtype=np.float64)
     return _backproject_core(
         positions=positions,
         range_profiles=corrected_profiles,
