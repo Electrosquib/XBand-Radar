@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}
+Global Navigation Satellite System (GNSS) 
+{% endblock %}
+{% block content %}
+<div class="top-gnss">
+    <div class="left-gnss">
+    <section class="gnss-card">
+        <div class="gnss-section">
+            <h4>Position & Fix</h4>
+            <dl>
+                <div><dt>Fix Status</dt><dd id="gnss-fix">Unknown</dd></div>
+                <div><dt>Latitude</dt><dd id="gnss-lat">—</dd></div>
+                <div><dt>Longitude</dt><dd id="gnss-lon">—</dd></div>
+                <div><dt>Altitude (MSL)</dt><dd id="gnss-alt">—</dd></div>
+                <div><dt>Satellites Used</dt><dd id="gnss-sats">—</dd></div>
+                <div><dt>HDOP</dt><dd id="gnss-hdop">—</dd></div>
+                <div><dt>Correction Age</dt><dd id="gnss-correction-age">—</dd></div>
+            </dl>
+        </div>
+        <div class="gnss-section">
+            <h4>Receiver Connection</h4>
+            <dl>
+                <div><dt>Status</dt><dd id="receiver-status" class="status" data-state="unknown">Unknown</dd></div>
+                <div><dt>Last Update</dt><dd id="receiver-update">—</dd></div>
+                <div><dt>Port</dt><dd id="receiver-port">—</dd></div>
+            </dl>
+        </div>
+        <div class="gnss-section">
+            <h4>BLE Link</h4>
+            <dl>
+                <div><dt>Status</dt><dd id="ble-status" class="status" data-state="unknown">Unknown</dd></div>
+                <div><dt>Device</dt><dd id="ble-name">—</dd></div>
+                <div><dt>Address</dt><dd id="ble-address">—</dd></div>
+                <div><dt>Signal (RSSI)</dt><dd id="ble-rssi">—</dd></div>
+                <div><dt>Last Packet</dt><dd id="ble-last-packet">—</dd></div>
+                <div><dt>Receive Rate</dt><dd id="ble-rx-rate">—</dd></div>
+                <div><dt>Transmit Rate</dt><dd id="ble-tx-rate">—</dd></div>
+            </dl>
+        </div>
+    </section>
+</div>
+<div class="gnss-table">
+<table>
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>Time</th>
+            <th>Latitude</th>
+            <th>Longitude</th>
+            <th>GPS Quality</th>
+            <th>Satellites</th>
+            <th>HDOP</th>
+            <th>Altitude</th>
+            <th>Altitude Units</th>
+            <th>Geoid Separation</th>
+            <th>Geoid Units</th>
+            <th>Data Age</th>
+            <th>Reference Station ID</th>
+        </tr>
+    </thead>
+    <tbody id="gnss-rows"></tbody>
+</table>
+</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='script.js') }}" defer></script>
+{% endblock %}

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <title>Radar Dashboard</title>
+    <head>
+        <script src="https://cdn.plot.ly/plotly-4.1.1.min.js" charset="utf-8"></script>
+    </head>
+</head>
+<body>
+    <div id="main">
+        <div class="left-panel">
+            <h2>Pipeline</h2>
+            <div class="panel-item {% if request.path == '/data-collection' %}active{% endif %}">
+                <div class="panel-num">1</div>
+                <a href="/data-collection" class="panel-text">Data Collection</a>
+            </div>
+            <div class="panel-item {% if request.path == '/data-review' %}active{% endif %}">
+                <div class="panel-num">2</div>
+                <a href="/data-review" class="panel-text">Data Review</a>
+            </div>
+            <div class="panel-item {% if request.path == '/gnss' %}active{% endif %}">
+                <div class="panel-num">3</div>
+                <a href="/gnss" class="panel-text">GNSS</a>
+            </div>
+            <div class="panel-item {% if request.path == '/imu' %}active{% endif %}">
+                <div class="panel-num">3</div>
+                <a href="/imu" class="panel-text">IMU</a>
+            </div>
+        </div>
+        <div class="right-panel">
+            <div class="top-bar">
+                <div class="title">{% block title %}{% endblock %}</div>
+                <div class="logo">
+                    <img src="{{ url_for('static', filename='images/logo.png') }}" alt="UH Manoa logo" width="60" height="60">
+                </div>
+            </div>
+            {% block content %}{% endblock %}
+        </div>
+    </div>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

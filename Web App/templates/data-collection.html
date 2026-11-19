@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}
+Data Collection
+{% endblock %}
+
+{% block content %}
+<div class="data-collect-mid">
+<div id="coord-plot"></div>
+<div id="waterfall">TBD</div>
+</div>
+<div class="button">Start Scan</div>
+<div id="data"></div>
+
+
+{% endblock %}
+
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='plotting.js') }}" defer></script>
+<script src="{{ url_for('static', filename='script.js') }}" defer></script>
+{% endblock %}

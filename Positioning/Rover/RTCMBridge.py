@@ -1,0 +1,313 @@
+import asyncio
+import time
+import serial
+from bleak import BleakClient, BleakScanner
+import pynmea2
+import requests
+import datetime
+
+PORT = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+BAUD = 115200
+SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+GPS_UTC_OFFSET = 18
+API_URI = "http://127.0.0.1:5000/api/gnss"
+
+def post_to_api(nmea, imu, API_URI=API_URI):
+    """
+    GNSS Data Format:
+    {
+        "timestamp": datetime.time(18, 43, 53),
+        "lat": -19.4840833333,
+        "lon": ,24.1751
+        "gps_qual": 4,
+        "num_"sats": 12,
+        "hdop": .7,
+        "alt": 100.0,
+        "alt_units": "M",
+        "geo_sep": -33.9,
+        "geo_sep_units": "M",
+        "data_age": 1.0,
+        "ref_station_id": 0000,
+    }
+    """
+    nmea_data = {
+        "timestamp": nmea.timestamp.strftime("%H:%M:%S"),
+        "lat": float(nmea.latitude),
+        "lon": float(nmea.longitude),
+        "gps_qual": int(nmea.gps_qual),
+        "num_sats": int(nmea.num_sats),
+        "hdop": float(nmea.horizontal_dil) if nmea.horizontal_dil else None,
+        "alt": float(nmea.altitude) if nmea.altitude is not None and nmea.altitude != "" else None,
+        "geo_sep": float(nmea.geo_sep) if nmea.geo_sep else None,
+        "alt_units": str(nmea.altitude_units),
+        "geo_sep_units": str(nmea.geo_sep_units),
+        "data_age": float(nmea.age_gps_data) if nmea.age_gps_data else None,
+        "ref_station_id": int(nmea.ref_station_id) if nmea.ref_station_id else None,
+        "u": imu[0],
+        "v": imu[1],
+        "w": imu[2]
+    }
+    try:
+        requests.post(API_URI, json=nmea_data)
+    except: pass
+    
+def bits(data, start, width):
+    value = int.from_bytes(data, "big")
+    return (value >> (len(data) * 8 - start - width)) & ((1 << width) - 1)
+
+def crc24q(data):
+    crc = 0
+    for byte in data:
+        crc ^= byte << 16
+        for _ in range(8):
+            crc <<= 1
+            if crc & 0x1000000:
+                crc ^= 0x1864CFB
+    return crc
+
+class RTCMChecker:
+    def __init__(self):
+        self.buffer = bytearray()
+        self.good = 0
+        self.bad = 0
+        self.epochs = {}
+        self.rover_utc = None
+        self.rover_received = None
+
+    def update_nmea(self, line):
+        if not line.startswith(("$GNGGA,", "$GPGGA,")):
+            return
+        body, separator, checksum = line[1:].partition("*")
+        if not separator:
+            return
+        actual = 0
+        for byte in body.encode("ascii"):
+            actual ^= byte
+        try:
+            if actual != int(checksum[:2], 16):
+                return
+            fields = body.split(",")
+            value = fields[1]
+            utc = int(value[:2]) * 3600 + int(value[2:4]) * 60 + float(value[4:])
+            if fields[6] == "0":
+                return
+            self.rover_utc = utc
+            self.rover_received = time.monotonic()
+        except (ValueError, IndexError):
+            return
+
+    def decode_msm(self, payload, message):
+        if len(payload) * 8 < 169:
+            return "MSM header truncated"
+
+        system = {
+            107: "GPS",
+            108: "GLONASS",
+            109: "Galileo",
+            112: "BeiDou",
+        }[message // 10]
+
+        epoch_raw = bits(payload, 24, 30)
+        satellites = [
+            i + 1 for i in range(64) if bits(payload, 73 + i, 1)
+        ]
+        signals = [
+            i + 1 for i in range(32) if bits(payload, 137 + i, 1)
+        ]
+        count = len(satellites) * len(signals)
+        if len(payload) * 8 < 169 + count:
+            return "MSM cell mask truncated"
+
+        cells = bits(payload, 169, count) if count else 0
+        active_cells = cells.bit_count()
+        more = bits(payload, 54, 1)
+
+        if system == "GLONASS":
+            day = epoch_raw >> 27
+            epoch = (epoch_raw & ((1 << 27) - 1)) / 1000
+            epoch_text = f"day={day}, epoch={epoch:.3f}s"
+            current = day * 86400 + epoch
+        else:
+            current = epoch_raw / 1000
+            epoch_text = f"epoch={current:.3f}s"
+
+        previous = self.epochs.get(message)
+        self.epochs[message] = current
+        delta = ""
+        if previous is not None:
+            step = (current - previous + 302400) % 604800 - 302400
+            delta = f", epoch_step={step:.3f}s"
+
+        age_text = ""
+        if (
+            system == "GPS"
+            and self.rover_utc is not None
+            and time.monotonic() - self.rover_received < 3
+        ):
+            rover_now = self.rover_utc + time.monotonic() - self.rover_received
+            base_utc = (current - GPS_UTC_OFFSET) % 86400
+            age = (rover_now - base_utc + 43200) % 86400 - 43200
+            age_text = f", approx_GPS_age={age:.1f}s"
+
+        return (
+            f"{system}, sats={len(satellites)}, signals={len(signals)}, "
+            f"cells={active_cells}, sat_ids={satellites}, signal_ids={signals}, "
+            f"{epoch_text}{delta}{age_text}, more={more}"
+        )
+
+    def feed(self, data):
+        self.buffer.extend(data)
+        while self.buffer:
+            if self.buffer[0] != 0xD3:
+                del self.buffer[0]
+                continue
+            if len(self.buffer) < 3:
+                return
+            if self.buffer[1] & 0xFC:
+                del self.buffer[0]
+                continue
+
+            length = ((self.buffer[1] & 3) << 8) | self.buffer[2]
+            size = length + 6
+            if len(self.buffer) < size:
+                return
+
+            packet = self.buffer[:size]
+            if crc24q(packet[:-3]) != int.from_bytes(packet[-3:], "big"):
+                self.bad += 1
+                print(f"RTCM CRC FAIL: good={self.good}, bad={self.bad}", flush=True)
+                del self.buffer[0]
+                continue
+
+            del self.buffer[:size]
+            self.good += 1
+            payload = packet[3:-3]
+            if length < 2:
+                continue
+
+            message = bits(payload, 0, 12)
+            details = ""
+            if length >= 3 and message in {
+                1005, 1006, 1033, 1074, 1084, 1094, 1124, 1230
+            }:
+                details = f", station={bits(payload, 12, 12)}"
+
+            if message in {1074, 1084, 1094, 1124}:
+                details += f", {self.decode_msm(payload, message)}"
+            print(f"RTCM {message}{details}, bytes={size}, CRC OK", flush=True)
+
+async def monitor_nmea(rover, checker):
+    print("[+] NMEA monitor started", flush=True)
+    buffer = bytearray()
+    while True:
+        data = rover.read(rover.in_waiting or 1)
+        # if data:
+        #     print("UART RX:", repr(data), flush=True)
+        if data:
+            buffer.extend(data)
+            while b"\n" in buffer:
+                line, _, remaining = buffer.partition(b"\n")
+                buffer = bytearray(remaining)
+                text = line.decode("ascii", errors="replace").strip()
+                checker.update_nmea(text)
+                if text.split(",")[0].endswith("GGA"):
+                    nmea = pynmea2.parse(text)
+                    post_to_api(nmea, [0, 0, 0])            # ADD IN IMU DATA HERE!!!!!!!!!!!!!!!!!!
+            if len(buffer) > 16384:
+                buffer.clear()
+        await asyncio.sleep(0.01)
+
+async def bridge(verbose=False):
+    print("[+] Scanning for base...", flush=True)
+    device = await BleakScanner.find_device_by_filter(
+        lambda _, adv: SERVICE_UUID in [
+            uuid.lower() for uuid in (adv.service_uuids or [])
+        ],
+        timeout=30,
+    )
+    if device is None:
+        raise RuntimeError("Base not found")
+
+    queue = asyncio.Queue(maxsize=2048)
+    disconnected = asyncio.Event()
+    overflow = asyncio.Event()
+    checker = RTCMChecker()
+    loop = asyncio.get_running_loop()
+
+    def enqueue(data):
+        try:
+            queue.put_nowait((time.monotonic(), data))
+        except asyncio.QueueFull:
+            overflow.set()
+
+    def receive(_, data):
+        loop.call_soon_threadsafe(enqueue, bytes(data))
+        if verbose:
+            print(data.hex(" "), flush=True)
+    print("[+] Opening rover serial...", flush=True)
+    with serial.Serial(PORT, BAUD, timeout=0, write_timeout=1) as rover:
+        for command in ("UNLOG", "CONFIG SBAS DISABLE", "GPGGA 1"):
+            await asyncio.to_thread(rover.write, (command + "\r\n").encode())
+            await asyncio.sleep(0.1)
+
+        nmea_task = asyncio.create_task(monitor_nmea(rover, checker))
+        try:
+            async with BleakClient(
+                device,
+                disconnected_callback=lambda _: loop.call_soon_threadsafe(disconnected.set),
+            ) as client:
+                await client.start_notify(TX_UUID, receive)
+                print("[+] Connected. Forwarding RTCM.", flush=True)
+                total = 0
+                last_report = time.monotonic()
+
+                while not disconnected.is_set():
+                    if overflow.is_set():
+                        raise RuntimeError("BLE receive queue overflow")
+                    if nmea_task.done():
+                        await nmea_task
+
+                    try:
+                        received_at, data = await asyncio.wait_for(queue.get(), timeout=1)
+                    except asyncio.TimeoutError:
+                        continue
+
+                    if time.monotonic() - received_at > 2:
+                        raise RuntimeError("UART is falling behind")
+
+                    written = await asyncio.to_thread(rover.write, data)
+                    if written != len(data):
+                        raise RuntimeError("Incomplete UART write")
+
+                    total += written
+                    if verbose:
+                        checker.feed(data)
+
+                    if time.monotonic() - last_report >= 5:
+                        if verbose: 
+                            print(
+                                f"Forwarded {total} bytes, CRC good={checker.good}, "
+                                f"bad={checker.bad}, queued={queue.qsize()}",
+                                flush=True,
+                            )
+                        last_report = time.monotonic()
+        finally:
+            nmea_task.cancel()
+            await asyncio.gather(nmea_task, return_exceptions=True)
+
+    raise RuntimeError("BLE disconnected")
+
+async def main(verbose=False):
+    while True:
+        try:
+            await bridge(verbose)
+        except Exception as error:
+            print(f"{error}. Retrying in 3 seconds.", flush=True)
+            await asyncio.sleep(3)
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main(verbose=False))
+    except KeyboardInterrupt:
+        pass
