@@ -13,7 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from radar.config import C, RadarConfig
-from radar.devices import Capture, Replay, Simulator
+from radar.devices import Capture, Replay, Simulator, validate_timing_readback
 from radar.dsp import phase_metrics, range_compress
 from radar.imaging import prepare_chunk, run_job, validate_settings
 from radar.navigation import Navigation, interpolate, lever_arm
@@ -97,6 +97,51 @@ class DSPTests(unittest.TestCase):
         for value in ({'raw_beat_sign':0},{'sample_rate_hz':'bad'},{'mode':'bad'},{'lever_arm_m':[0,0]},{'bandwidth_hz':float('nan')},{'phaser_uri':''}):
             with self.assertRaises(ValueError):
                 RadarConfig.from_dict(value)
+
+
+class HardwareTimingTests(unittest.TestCase):
+    def test_one_hz_readback_preserves_default_grid(self):
+        c = RadarConfig.from_dict(dict(mode='hardware'))
+        readback = dict(sample_rate_hz=3_999_999, ramp_time_us=300., frame_length_ms=.5)
+        result = validate_timing_readback(c, readback)
+        self.assertEqual(result['sample_rate_difference_hz'], -1)
+        self.assertAlmostEqual(result['clock_drift_samples_per_buffer'], .016384)
+        self.assertAlmostEqual(result['frame_drift_samples_per_burst'], .016)
+        for rate in (4_000_000, 4_000_001):
+            validate_timing_readback(c, dict(readback, sample_rate_hz=rate))
+
+    def test_larger_or_accumulating_mismatches_are_blocked(self):
+        c = RadarConfig.from_dict(dict(mode='hardware'))
+        readback = dict(sample_rate_hz=4_000_000, ramp_time_us=300., frame_length_ms=.5)
+        for changes in (dict(sample_rate_hz=3_999_998), dict(ramp_time_us=301.),
+                        dict(frame_length_ms=.500001), dict(sample_rate_hz=0),
+                        dict(frame_length_ms=float('nan'))):
+            with self.assertRaises(RuntimeError):
+                validate_timing_readback(c, dict(readback, **changes))
+        # A tiny per-frame mismatch can become unacceptable in a longer burst.
+        long_burst = RadarConfig.from_dict(dict(mode='hardware', chirps_per_capture=256))
+        with self.assertRaises(RuntimeError):
+            validate_timing_readback(long_burst, dict(readback, sample_rate_hz=3_999_999))
+
+    def test_one_hz_offset_has_bounded_complex_profile_error(self):
+        c = RadarConfig.from_dict(dict(mode='hardware'))
+        distance = 10.
+        tau = 2 * distance / C
+        for rate in (3_999_999, 4_000_001):
+            raw = np.zeros((2, c.buffer_samples), dtype=np.complex64)
+            for chirp in range(c.chirps_per_capture):
+                indices = chirp * c.frame_samples + np.arange(c.frame_samples)
+                # Independent continuous ADC clock, fixed 500 us TDD trigger,
+                # and TX tone generated on the nominal normalized sample grid.
+                t = indices / rate - chirp * .0005
+                phase = 2 * np.pi * (c.rf_start_hz*tau + c.slope_hz_s*tau*t - .5*c.slope_hz_s*tau**2)
+                raw[:, indices] = np.exp(1j*phase + 2j*np.pi*c.tone_hz*indices/c.sample_rate_hz)
+            nominal, _ = range_compress(target_iq(c, distance), c)
+            actual, _ = range_compress(raw, c)
+            k = np.argmax(abs(nominal[0, 0]))
+            phase_error = np.rad2deg(np.angle(actual[:, 0, k] / nominal[:, 0, k]))
+            self.assertLess(np.max(abs(phase_error)), .5)
+            np.testing.assert_allclose(abs(actual[:, 0, k]), abs(nominal[:, 0, k]), rtol=.001)
 
 
 class NavigationTests(unittest.TestCase):

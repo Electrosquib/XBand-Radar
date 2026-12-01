@@ -40,6 +40,39 @@ from .config import C, RadarConfig
 from .storage import safe_session, utc_now
 
 
+def validate_timing_readback(cfg, readback):
+    """Allow integer-Hz readback rounding only while preserving the sample grid.
+
+    Processing and cyclic TX keep the requested clock. Bound the resulting
+    approximation over the entire DMA buffer and burst, not just one chirp.
+    """
+    rate = readback["sample_rate_hz"]
+    ramp = readback["ramp_time_us"]
+    frame = readback["frame_length_ms"] * rate / 1000
+    clock_drift = abs(rate - cfg.sample_rate_hz) * cfg.buffer_samples / cfg.sample_rate_hz
+    burst_drift = abs(frame - cfg.frame_samples) * cfg.chirps_per_capture
+    if not np.isfinite([rate, ramp, frame]).all() or rate <= 0:
+        raise RuntimeError("Invalid hardware timing readback")
+    if abs(rate - cfg.sample_rate_hz) > 1 or abs(ramp - cfg.ramp_time_us) > .01:
+        raise RuntimeError(
+            "Hardware quantized sample rate/ramp: "
+            f"sample rate requested {cfg.sample_rate_hz} Hz, readback {rate} Hz; "
+            f"ramp requested {cfg.ramp_time_us} us, readback {ramp:.12g} us. "
+            "Acquisition blocked because timing must match the range/phase processing.")
+    if (clock_drift > .1 or burst_drift > .1 or
+            round(cfg.crop_start_fraction * ramp * 1e-6 * rate) != cfg.crop_start or
+            round(cfg.crop_stop_fraction * ramp * 1e-6 * rate) != cfg.crop_start + cfg.good_samples):
+        raise RuntimeError(
+            "TDD readback does not match chirp slicing: "
+            f"clock drift {clock_drift:.6g} samples/buffer; "
+            f"frame drift {burst_drift:.6g} samples/burst (limit 0.1).")
+    return {"processing_sample_rate_hz": cfg.sample_rate_hz,
+            "sample_rate_difference_hz": rate - cfg.sample_rate_hz,
+            "clock_drift_samples_per_buffer": clock_drift,
+            "frame_drift_samples_per_burst": burst_drift,
+            "note": "Nominal sample grid retained; <=1 Hz readback difference and <=0.1 sample drift allowed."}
+
+
 @dataclass
 class Capture:
     raw_iq: np.ndarray
@@ -177,19 +210,13 @@ class Phaser:
             readback = {"sample_rate_hz": int(s.sample_rate), "ramp_time_us": float(p.freq_dev_time),
                         "frame_length_ms": float(tdd.frame_length_ms), "frequency_div4_hz": float(p.frequency),
                         "bandwidth_div4_hz": float(p.freq_dev_range), "step_div4_hz": float(p.freq_dev_step)}
-            if readback["sample_rate_hz"] != cfg.sample_rate_hz or abs(readback["ramp_time_us"] - cfg.ramp_time_us) > .01:
-                raise RuntimeError(
-                    "Hardware quantized sample rate/ramp: "
-                    f"sample rate requested {cfg.sample_rate_hz} Hz, readback {readback['sample_rate_hz']} Hz; "
-                    f"ramp requested {cfg.ramp_time_us} us, readback {readback['ramp_time_us']:.12g} us. "
-                    "Acquisition blocked because timing must match the range/phase processing.")
-            if abs(readback["frame_length_ms"] * cfg.sample_rate_hz / 1000 - cfg.frame_samples) > .1:
-                raise RuntimeError("TDD readback does not match chirp slicing")
+            timing_readback = validate_timing_readback(cfg, readback)
             if abs(readback["frequency_div4_hz"] * 4 - (cfg.rf_start_hz + cfg.rx_lo_hz + cfg.tone_hz)) > 2:
                 raise RuntimeError("PLL frequency readback differs from requested RF")
             if abs(readback["bandwidth_div4_hz"] * 4 - cfg.bandwidth_hz) > 2:
                 raise RuntimeError("PLL bandwidth readback differs from requested bandwidth")
             self.info = {"mode": "hardware", "readback": readback, "pyadi_version": adi.__version__,
+                         "timing_readback": timing_readback,
                          "timing_verified": False, "phase_convention_verified": False,
                          "warning": "Host trigger bounds are not ADC/PPS timestamps. Reflector and motion validation required."}
         except Exception:
