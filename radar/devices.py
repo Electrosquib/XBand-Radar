@@ -32,7 +32,7 @@
 # STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 # THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 import time
 import numpy as np
@@ -71,6 +71,31 @@ def validate_timing_readback(cfg, readback):
             "clock_drift_samples_per_buffer": clock_drift,
             "frame_drift_samples_per_burst": burst_drift,
             "note": "Nominal sample grid retained; <=1 Hz readback difference and <=0.1 sample drift allowed."}
+
+
+def config_from_rf_readback(cfg, readback):
+    """Use quantized PLL values without accepting a different RF setup.
+
+    The ADF4159 fractional divider has 25 bits and at most 110 MHz PFD:
+    the external /4 yields <14 Hz RF quantization, plus integer-Hz readout.
+    Deviation-step quantization accumulates over the sweep; use its readback
+    for the slope rather than treating nominal bandwidth as exact.
+    """
+    requested_pll = cfg.rf_start_hz + cfg.rx_lo_hz + cfg.tone_hz
+    pll = readback["frequency_div4_hz"] * 4
+    bandwidth = readback["bandwidth_div4_hz"] * 4
+    diagnostic = (f"PLL requested {requested_pll:.12g} Hz, readback {pll:.12g} Hz "
+                  f"(ADF4159 attribute {readback['frequency_div4_hz']:.12g} Hz); "
+                  f"RF bandwidth requested {cfg.bandwidth_hz:.12g} Hz, readback {bandwidth:.12g} Hz")
+    if not np.isfinite([pll, bandwidth]).all() or pll <= 0 or bandwidth <= 0:
+        raise RuntimeError("Invalid PLL readback: " + diagnostic)
+    if abs(pll - requested_pll) > 20:
+        raise RuntimeError("PLL frequency readback differs from requested RF: " + diagnostic)
+    if abs(bandwidth - cfg.bandwidth_hz) > cfg.bandwidth_hz * .001:
+        raise RuntimeError("PLL bandwidth readback differs by more than 0.1%: " + diagnostic)
+    effective = replace(cfg, rf_start_hz=pll - cfg.rx_lo_hz - cfg.tone_hz, bandwidth_hz=bandwidth)
+    effective.validate()
+    return effective
 
 
 @dataclass
@@ -211,11 +236,10 @@ class Phaser:
                         "frame_length_ms": float(tdd.frame_length_ms), "frequency_div4_hz": float(p.frequency),
                         "bandwidth_div4_hz": float(p.freq_dev_range), "step_div4_hz": float(p.freq_dev_step)}
             timing_readback = validate_timing_readback(cfg, readback)
-            if abs(readback["frequency_div4_hz"] * 4 - (cfg.rf_start_hz + cfg.rx_lo_hz + cfg.tone_hz)) > 2:
-                raise RuntimeError("PLL frequency readback differs from requested RF")
-            if abs(readback["bandwidth_div4_hz"] * 4 - cfg.bandwidth_hz) > 2:
-                raise RuntimeError("PLL bandwidth readback differs from requested bandwidth")
+            self.cfg = config_from_rf_readback(cfg, readback)
             self.info = {"mode": "hardware", "readback": readback, "pyadi_version": adi.__version__,
+                         "requested_config": asdict(cfg),
+                         "processing_config": self.cfg.metadata(),
                          "timing_readback": timing_readback,
                          "timing_verified": False, "phase_convention_verified": False,
                          "warning": "Host trigger bounds are not ADC/PPS timestamps. Reflector and motion validation required."}

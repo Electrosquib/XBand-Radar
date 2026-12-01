@@ -53,6 +53,12 @@ class RadarService:
         except (OSError, ValueError) as error:
             self.error = f"Could not load saved settings; using defaults: {error}"
 
+    @property
+    def processing_cfg(self):
+        # Hardware carries its validated RF readbacks. Keep requested settings
+        # separate so reconnects and persisted presets never accumulate rounding.
+        return getattr(self.device, "cfg", self.cfg)
+
     def start_worker(self):
         with self.lock:
             if self.thread and self.thread.is_alive():
@@ -115,7 +121,7 @@ class RadarService:
                 raise ValueError("Replay is read-only")
             if shutil.disk_usage(self.root).free < 256 * 1024**2:
                 raise ValueError("Less than 256 MiB of free disk space")
-            self.writer = SessionWriter(self.root, args["name"], self.cfg, self.qualification, self.nav.snapshot(limit=36000))
+            self.writer = SessionWriter(self.root, args["name"], self.processing_cfg, self.qualification, self.nav.snapshot(limit=36000))
             self.writer.metadata["device"] = self.device_info
             self.writer.metadata["origin_lla"] = self.origin
             self.last_session = self.writer.path.name
@@ -175,7 +181,7 @@ class RadarService:
                     continue
                 try:
                     capture = self.device.capture()
-                    profiles, ranges = range_compress(capture.raw_iq, self.cfg)
+                    profiles, ranges = range_compress(capture.raw_iq, self.processing_cfg)
                     with self.lock:
                         self._consume(capture, profiles, ranges)
                 except EOFError:
@@ -202,7 +208,7 @@ class RadarService:
                 self._close_device()
 
     def _consume(self, capture, profiles, ranges):
-        cfg = self.cfg
+        cfg = self.processing_cfg
         stamps = capture.times_ns
         if self.last_capture is not None:
             stamps = np.r_[self.last_capture.times_ns[-1], stamps]
@@ -286,7 +292,7 @@ class RadarService:
             rows = self.nav.snapshot(limit=1)
             age = (time.monotonic_ns() - rows[-1]["host_monotonic_ns"])/1e9 if rows else None
             return {"state": self.state, "error": self.error, "config": asdict(self.cfg),
-                    "derived": self.cfg.metadata(), "device": self.device_info,
+                    "derived": self.processing_cfg.metadata(), "device": self.device_info,
                     "session_id": self.writer.path.name if self.writer else self.last_session,
                     "saved_chirps": self.writer.metadata["chirps"] if self.writer else None,
                     "chirps_per_second": rate, "free_bytes": shutil.disk_usage(self.root).free,

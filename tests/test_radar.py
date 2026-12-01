@@ -13,7 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from radar.config import C, RadarConfig
-from radar.devices import Capture, Replay, Simulator, validate_timing_readback
+from radar.devices import Capture, Replay, Simulator, config_from_rf_readback, validate_timing_readback
 from radar.dsp import phase_metrics, range_compress
 from radar.imaging import prepare_chunk, run_job, validate_settings
 from radar.navigation import Navigation, interpolate, lever_arm
@@ -100,6 +100,36 @@ class DSPTests(unittest.TestCase):
 
 
 class HardwareTimingTests(unittest.TestCase):
+    def test_rf_quantization_uses_readback_for_range_and_phase(self):
+        requested = RadarConfig.from_dict(dict(mode='hardware'))
+        effective = config_from_rf_readback(requested, dict(
+            frequency_div4_hz=3_000_024_999, bandwidth_div4_hz=124_998_000))
+        self.assertEqual(effective.rf_start_hz, requested.rf_start_hz - 4)
+        self.assertEqual(effective.bandwidth_hz, 499_992_000)
+        self.assertNotEqual(effective.range_spacing_m, requested.range_spacing_m)
+        self.assertNotEqual(effective.phase_reference_hz, requested.phase_reference_hz)
+        self.assertEqual(effective.frame_samples, requested.frame_samples)
+        for sign in (-1, 1):
+            # Construct a supported config without derived metadata fields.
+            values = {k: v for k, v in effective.metadata().items() if k in RadarConfig.__dataclass_fields__}
+            c = RadarConfig.from_dict(dict(values, raw_beat_sign=sign))
+            distance = round(8 / c.range_spacing_m) * c.range_spacing_m
+            profiles, ranges = range_compress(target_iq(c, distance), c)
+            k = np.argmax(abs(profiles[0, 0]))
+            self.assertAlmostEqual(ranges[k], distance)
+            expected = np.exp(-4j*np.pi*c.phase_reference_hz*distance/C)
+            self.assertLess(abs(np.angle(profiles[0, 0, k] / expected)), 1e-5)
+
+    def test_bad_rf_readbacks_include_diagnostics_and_are_rejected(self):
+        c = RadarConfig.from_dict(dict(mode='hardware'))
+        valid = dict(frequency_div4_hz=3_000_025_000, bandwidth_div4_hz=125_000_000)
+        for changes in (dict(frequency_div4_hz=3_000_024_990),
+                        dict(frequency_div4_hz=12_000_100_000),
+                        dict(bandwidth_div4_hz=124_000_000),
+                        dict(bandwidth_div4_hz=0), dict(frequency_div4_hz=float('nan'))):
+            with self.assertRaisesRegex(RuntimeError, 'requested .*readback'):
+                config_from_rf_readback(c, dict(valid, **changes))
+
     def test_one_hz_readback_preserves_default_grid(self):
         c = RadarConfig.from_dict(dict(mode='hardware'))
         readback = dict(sample_rate_hz=3_999_999, ramp_time_us=300., frame_length_ms=.5)
@@ -180,6 +210,40 @@ class NavigationTests(unittest.TestCase):
 
 
 class StorageServiceTests(unittest.TestCase):
+    def test_recording_and_replay_use_effective_rf_and_preserve_requested_settings(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = RadarService(root)
+            try:
+                service.command('configure', config=dict(mode='hardware'))
+                requested = service.cfg
+                effective = config_from_rf_readback(requested, dict(
+                    frequency_div4_hz=3_000_024_999, bandwidth_div4_hz=124_998_000))
+                with patch('radar.service.open_device', return_value=Simulator(effective)):
+                    service.command('connect')
+                wait_for(lambda: service.preview is not None)
+                service.command('record', name='effective-rf')
+                wait_for(lambda: service.status()['saved_chirps'] >= 32)
+                session = service.writer.path
+                service.command('stop')
+                self.assertEqual(service.cfg, requested)
+                self.assertEqual(service.status()['derived']['range_spacing_m'], effective.range_spacing_m)
+                metadata = json.loads((session / 'metadata.json').read_text())
+                self.assertEqual(metadata['config']['bandwidth_hz'], effective.bandwidth_hz)
+                self.assertEqual(metadata['config']['phase_reference_hz'], effective.phase_reference_hz)
+                values = {k: v for k, v in metadata['config'].items() if k in RadarConfig.__dataclass_fields__}
+                replay_cfg = RadarConfig.from_dict(dict(values, mode='replay', replay_session=session.name))
+                replay = Replay(replay_cfg, root)
+                recompressed, ranges = range_compress(replay.capture().raw_iq, replay_cfg)
+                with np.load(sorted(session.glob('chunk_*.npz'))[0]) as saved:
+                    np.testing.assert_array_equal(recompressed, saved['profiles'])
+                    np.testing.assert_array_equal(ranges, saved['ranges_m'])
+                service.command('disconnect')
+                self.assertEqual(service.processing_cfg, requested)
+                persisted = json.loads(service.settings_path.read_text())
+                self.assertEqual(persisted['bandwidth_hz'], requested.bandwidth_hz)
+            finally:
+                service.shutdown()
+
     def test_settings_survive_restart_without_connecting(self):
         with tempfile.TemporaryDirectory() as root:
             service = RadarService(root)
