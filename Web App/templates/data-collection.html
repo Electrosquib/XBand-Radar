@@ -1,21 +1,46 @@
-{% extends "base.html" %}
-{% block title %}
-Data Collection
-{% endblock %}
-
+{% extends 'base.html' %}
+{% block title %}Collection{% endblock %}
+{% block page %}collection{% endblock %}
 {% block content %}
-<div class="data-collect-mid">
-<div id="coord-plot"></div>
-<div id="waterfall">TBD</div>
-</div>
-<div class="button">Start Scan</div>
-<div id="data"></div>
-
-
-{% endblock %}
-
-
-{% block scripts %}
-<script src="{{ url_for('static', filename='plotting.js') }}" defer></script>
-<script src="{{ url_for('static', filename='script.js') }}" defer></script>
+<p class="intro">Capture complex range profiles with a continuous record of timing and position. The live display updates independently of saved data.</p>
+<div class="stats"><article><span>CAPTURE RATE</span><strong id="rate">—</strong><small>chirps / second, including disk writes</small></article><article><span>RECORDED</span><strong id="saved">—</strong><small id="session-id">No active recording</small></article><article><span>FREE STORAGE</span><strong id="disk">—</strong><small>Raw IQ and both RX profiles saved</small></article><article><span>GNSS AGE</span><strong id="nav-age">—</strong><small id="fix-status">Waiting for positioning</small></article></div>
+<section class="card controls"><div class="section-heading"><h2>Acquisition</h2><span id="source-label" class="badge">SIMULATOR</span></div>
+<form id="config-form"><fieldset id="config-fields"><div class="form-grid">
+<label>Source<select id="cfg-mode"><option value="simulator">Simulator</option><option value="hardware">Phaser + Pluto</option><option value="replay">Recorded session replay</option></select></label>
+<label>Receive gain (dB)<input id="cfg-rx_gain_db" type="number" min="-3" max="70" step="1"></label>
+<label>Chirps per capture<input id="cfg-chirps_per_capture" type="number" min="1" max="256" step="1"></label>
+<label>Display / save range (m)<input id="cfg-max_range_m" type="number" min="0.1" step="0.1"></label>
+</div><details><summary>Connections and RF parameters</summary><div class="form-grid">
+<label>Phaser IIO URI<input id="cfg-phaser_uri" type="text" placeholder="ip:phaser.local"></label>
+<label>Pluto IIO URI<input id="cfg-sdr_uri" type="text" placeholder="ip:192.168.2.1"></label>
+<label>Sample rate (Hz)<input id="cfg-sample_rate_hz" type="number" step="1"></label>
+<label>SDR RX / TX LO (Hz)<input id="cfg-rx_lo_hz" type="number" step="1"></label>
+<label>RF sweep start (Hz)<input id="cfg-rf_start_hz" type="number" step="1"></label>
+<label>Sweep bandwidth (Hz)<input id="cfg-bandwidth_hz" type="number" step="1"></label>
+<label>Ramp duration (µs)<input id="cfg-ramp_time_us" type="number" step="1"></label>
+<label>Inter-ramp idle (µs)<input id="cfg-idle_time_us" type="number" step="1"></label>
+<label>Transmit gain (dB)<input id="cfg-tx_gain_db" type="number" min="-88" max="0" step="1"></label>
+<label>Transmit tone (Hz)<input id="cfg-tone_hz" type="number" step="1"></label>
+<label>Raw mixer beat sign<select id="cfg-raw_beat_sign"><option value="1">Positive beat (+1)</option><option value="-1">Negative beat (−1)</option></select></label>
+<label>FFT oversampling<select id="cfg-fft_oversample"><option>1</option><option>2</option><option>4</option><option>8</option></select></label>
+</div></details>
+<details><summary>Fixed orientation and navigation (no IMU required)</summary><p class="muted">Keep the assembly rigid. Set the fixed heading and tilt, and the GNSS-to-radar offset in body coordinates. Future attitude samples can be retained; missing IMU data never blocks capture.</p><div class="form-grid">
+<label>Heading clockwise from north (°)<input id="cfg-heading_deg" type="number" step="any"></label>
+<label>Tilt upward (°)<input id="cfg-tilt_deg" type="number" step="any"></label>
+<label>Navigation latency (s)<input id="cfg-nav_latency_s" type="number" step="any"></label>
+<label>Navigation time uncertainty (s)<input id="cfg-nav_time_uncertainty_s" type="number" min="0" step="any"></label>
+<label>Lever arm forward (m)<input id="lever-0" type="number" step="any"></label>
+<label>Lever arm left (m)<input id="lever-1" type="number" step="any"></label>
+<label>Lever arm up (m)<input id="lever-2" type="number" step="any"></label>
+<label>Maximum GNSS fix gap (s)<input id="cfg-max_nav_gap_s" type="number" min="0.01" step="any"></label>
+</div></details>
+<details><summary>Advanced configuration JSON</summary><p class="muted">Changes require disconnection and invalidate the phase test. The JSON editor and labeled controls stay synchronized.</p><label>Complete configuration<textarea id="config-json" rows="15" spellcheck="false"></textarea></label></details>
+<button type="submit" class="secondary">Apply settings</button></fieldset></form>
+<div class="button-row"><button id="connect">Connect & preview</button><button id="disconnect" class="secondary">Disconnect</button><label class="session-name">Session name<input id="scan-name" value="Reflector scan" maxlength="100"></label><button id="record">Start recording</button><button id="stop" class="danger">Stop & save</button></div>
+<p class="muted" id="capture-note">The simulator generates labeled test data. Choose Phaser + Pluto for real acquisition.</p>
+</section>
+<div class="plot-grid"><section class="card"><div class="section-heading"><h2>Range profile</h2><span class="muted">RX 1 <i class="key rx1"></i> RX 2 <i class="key rx2"></i></span></div><canvas id="profile" class="plot" aria-label="Complex profile magnitude by range"></canvas></section><section class="card"><h2>Range / slow time</h2><canvas id="waterfall" class="plot" aria-label="Range magnitude waterfall"></canvas></section></div>
+<div class="scale-controls"><label>Minimum dB<input id="db-min" type="number" value="-20" step="5"></label><label>Maximum dB<input id="db-max" type="number" value="80" step="5"></label><span class="muted">Fixed display scale · uncalibrated ADC amplitude · RX 1 waterfall</span></div>
+<div class="plot-grid"><section class="card"><h2>GNSS antenna trajectory</h2><p class="muted">Latest measured fixes with fixed lever arm. Chirps are matched to bracketed fixes during reconstruction.</p><canvas id="trajectory" class="plot" aria-label="East north trajectory in metres"></canvas><p class="muted" id="motion-note">Positions require bracketed RTK-fixed fixes. GNSS fix status alone does not verify phase accuracy.</p></section>
+<section class="card"><h2>Phase stability check</h2><p class="muted">Hold the complete assembly stationary. Place a strong, isolated reflector at a known range. This measures RF stability; timing, mixer convention and trajectory accuracy need separate validation.</p><div class="form-grid"><label>Reflector range (m)<input id="reflector-range" type="number" value="4" min="0.1" step="0.01"></label><label>Duration (s)<input id="test-duration" type="number" value="30" min="5" max="300"></label><label>Channel<select id="test-channel"><option value="0">RX 1</option><option value="1">RX 2</option></select></label></div><button id="qualify" class="secondary">Measure stationary phase</button><p id="phase-result" class="notice">Not measured in this connection.</p></section></div>
 {% endblock %}

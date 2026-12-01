@@ -1,107 +1,292 @@
-from flask import Flask, request, jsonify, render_template
+"""Local radar dashboard. Importing this module never starts hardware or BLE."""
+import atexit
+from contextlib import closing
+import csv
+import json
+import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import time
-from contextlib import closing
+import numpy as np
+from flask import Flask, Response, jsonify, render_template, request, send_file
 
-BASE_DIR = Path(__file__).resolve().parent
-app = Flask(__name__, template_folder=str(BASE_DIR / "templates"), static_folder=str(BASE_DIR / "static"))
-
-def write_db(sql, data):
-    with closing(sqlite3.connect(BASE_DIR / "Database" / "database.db", timeout=10)) as db:
-        with db:
-            db.execute(sql, data)
-
-def init_db():
-    db = sqlite3.connect(BASE_DIR / "Database" / "database.db")
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("""
-    CREATE TABLE IF NOT EXISTS positions (
-        id INTEGER PRIMARY KEY,
-        timestamp TEXT NOT NULL,
-        lat REAL,
-        lon REAL,
-        u REAL,
-        v REAL,
-        w REAL,
-        gps_qual INTEGER,
-        num_sats INTEGER,
-        hdop REAL,
-        alt REAL,
-        alt_units TEXT,
-        geo_sep REAL,
-        geo_sep_units TEXT,
-        data_age REAL,
-        ref_station_id INTEGER
-    );
-    """)
-    db.commit()
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from radar.service import RadarService
+from radar.imaging import ImagingJobs
+from radar.storage import safe_session, session_list
 
 
-init_db()
-gnss_start_res = subprocess.run(["pgrep", "-af", "[R]TCMBridge.py"], capture_output=True, text=True)
-if gnss_start_res.returncode == 1:
-    process = subprocess.Popen([sys.executable, Path(BASE_DIR.parent, "Positioning", "Rover", "RTCMBridge.py")])
-    time.sleep(1)
-    if process.poll() is not None:
-        raise RuntimeError(f"RTCMBridge.py exited during startup: {process.returncode}")
-elif gnss_start_res.returncode != 0:
-    gnss_start_res.check_returncode()
+def create_app(data_root=None):
+    app = Flask(__name__, template_folder=str(ROOT / 'Web App/templates'), static_folder=str(ROOT / 'Web App/static'))
+    app.config['MAX_CONTENT_LENGTH'] = 128 * 1024
+    data_root = Path(data_root or os.environ.get('RADAR_DATA_DIR', ROOT / 'Data')).resolve()
+    service = RadarService(data_root)
+    jobs = ImagingJobs(data_root, service)
+    service.jobs = jobs
+    app.extensions['radar'] = service
+    app.extensions['imaging'] = jobs
+    bridge = {'process': None}
+    db_path = data_root / 'navigation.sqlite3'
+    with closing(sqlite3.connect(db_path)) as db, db:
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('CREATE TABLE IF NOT EXISTS navigation (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)')
+        service.nav.sequence = db.execute('SELECT COALESCE(MAX(id),0) FROM navigation').fetchone()[0]
 
-@app.route("/test")
-def test():
-    return jsonify({"message": "Working!"})
+    def stop_bridge():
+        process = bridge['process']
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        bridge['process'] = None
 
-@app.route("/api", methods=["GET", "POST"])
-def api():
-    if request.method == "POST":
-        data = request.get_json(silent=True) or {}
-        return jsonify({"success": True, "data": data})
-    return jsonify({"message": "API running"})
+    cleanup_state = {'done': False}
 
-@app.route("/api/gnss", methods=["GET", "POST"])
-def gnss():
-    if request.method == "POST":
-        data = request.get_json(silent=True) or {}
-        write_db("""
-            INSERT INTO positions (
-                timestamp, lat, lon, gps_qual, num_sats, hdop,
-                alt, alt_units, geo_sep, geo_sep_units, data_age, ref_station_id
-            ) VALUES (
-                :timestamp, :lat, :lon, :gps_qual, :num_sats, :hdop,
-                :alt, :alt_units, :geo_sep, :geo_sep_units, :data_age, :ref_station_id
-            )
-        """, data)
-        return jsonify({"success": True, "data": data})
-    elif request.method == "GET":
-        after = request.args.get("after", type=int)
-        limit = max(1, min(request.args.get("limit", 100, type=int), 500))
-        with sqlite3.connect(BASE_DIR / "Database" / "database.db") as conn:
-            conn.row_factory = sqlite3.Row
+    def cleanup():
+        if cleanup_state['done']:
+            return
+        cleanup_state['done'] = True
+        atexit.unregister(cleanup)
+        try:
+            jobs.cancel()
+        finally:
+            service.shutdown()
+            stop_bridge()
+
+    atexit.register(cleanup)
+    app.extensions['cleanup'] = cleanup
+
+    def json_body():
+        body = request.get_json()
+        if body is None:
+            return {}
+        if not isinstance(body, dict):
+            raise ValueError('Request body must be a JSON object')
+        return body
+
+    @app.errorhandler(ValueError)
+    def bad_input(error):
+        return jsonify(error=str(error)), 400
+
+    @app.errorhandler(TimeoutError)
+    def pending(error):
+        return jsonify(error=str(error)), 503
+
+    @app.errorhandler(RuntimeError)
+    def conflict(error):
+        return jsonify(error=str(error)), 409
+
+    @app.get('/')
+    @app.get('/data-collection')
+    def collection():
+        return render_template('data-collection.html')
+
+    @app.get('/data-review')
+    def review():
+        return render_template('data-review.html')
+
+    @app.get('/gnss')
+    def gnss_page():
+        return render_template('gnss.html')
+
+    @app.get('/backprojection')
+    def backprojection():
+        return render_template('backprojection.html')
+
+    @app.get('/test')
+    @app.get('/api')
+    def health():
+        return jsonify(message='Radar API running')
+
+    @app.get('/api/status')
+    def status():
+        state = service.status()
+        process = bridge['process']
+        state['bridge'] = {'running': bool(process and process.poll() is None),
+                           'exit_code': process.poll() if process else None}
+        state['job'] = jobs.status()
+        return jsonify(state)
+
+    @app.post('/api/device/<action>')
+    def device_command(action):
+        if action not in ('connect', 'disconnect', 'configure'):
+            raise ValueError('Unknown device action')
+        body = json_body()
+        return jsonify(service.command(action, **({'config': body} if action == 'configure' else {})))
+
+    @app.post('/api/acquisition/<action>')
+    def acquisition(action):
+        body = json_body()
+        if action == 'start':
+            result = service.command('record', name=body.get('name', ''))
+        elif action == 'stop':
+            result = service.command('stop')
+        else:
+            raise ValueError('Unknown acquisition action')
+        return jsonify(result)
+
+    @app.post('/api/phase-test')
+    def phase_test():
+        body = json_body()
+        return jsonify(service.command('qualify', range_m=body.get('range_m', 4),
+                                       duration_s=body.get('duration_s', 30), channel=body.get('channel', 0)))
+
+    @app.get('/api/events')
+    def events():
+        def generate():
+            last = -1
+            while True:
+                with service.lock:
+                    frame = service.preview
+                if frame and frame['sequence'] != last:
+                    last = frame['sequence']
+                    yield 'data: ' + json.dumps(frame, allow_nan=False) + '\n\n'
+                else:
+                    yield ': heartbeat\n\n'
+                time.sleep(.2)
+        return Response(generate(), mimetype='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    @app.route('/api/gnss', methods=['GET', 'POST'])
+    def gnss():
+        if request.method == 'POST':
+            body = json_body()
+            with service.nav.lock:
+                row = service.nav.add(body)
+                with closing(sqlite3.connect(db_path, timeout=10)) as db, db:
+                    db.execute('INSERT INTO navigation(id,payload) VALUES (?,?)', (row['id'], json.dumps(row, allow_nan=False)))
+            return jsonify(success=True, data=row)
+        after = request.args.get('after', type=int)
+        limit = max(1, min(request.args.get('limit', 100, type=int), 500))
+        with closing(sqlite3.connect(db_path)) as db:
             if after is None:
-                rows = conn.execute("SELECT id, timestamp, lat, lon, gps_qual, num_sats, hdop, alt, alt_units, geo_sep, geo_sep_units, data_age, ref_station_id, u, v, w FROM positions ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-                rows = rows[::-1]
+                rows = db.execute('SELECT payload FROM navigation ORDER BY id DESC LIMIT ?', (limit,)).fetchall()[::-1]
             else:
-                rows = conn.execute("SELECT id, timestamp, lat, lon, gps_qual, num_sats, hdop, alt, alt_units, geo_sep, geo_sep_units, data_age, ref_station_id, u, v, w FROM positions WHERE id > ? ORDER BY id LIMIT ?", (after, limit)).fetchall()
-            return jsonify([dict(row) for row in rows])
+                rows = db.execute('SELECT payload FROM navigation WHERE id>? ORDER BY id LIMIT ?', (after, limit)).fetchall()
+        return jsonify([json.loads(row[0]) for row in rows])
 
-@app.route("/")
-def index():
-    return render_template("data-collection.html")
+    @app.post('/api/gnss/bridge/<action>')
+    def bridge_command(action):
+        if action == 'stop':
+            stop_bridge()
+        elif action == 'start':
+            if bridge['process'] and bridge['process'].poll() is None:
+                raise ValueError('Positioning bridge already running')
+            env = dict(os.environ, RADAR_API_URI='http://127.0.0.1:' + str(app.config.get('RADAR_PORT', 5000)) + '/api/gnss')
+            bridge['process'] = subprocess.Popen([sys.executable, str(ROOT / 'Positioning/Rover/RTCMBridge.py')], env=env)
+        else:
+            raise ValueError('Unknown bridge action')
+        return jsonify(success=True)
 
-@app.route("/data-collection")
-def data_collection():
-    return render_template("data-collection.html")
+    @app.get('/api/sessions')
+    def sessions():
+        return jsonify(sessions=session_list(data_root), legacy=[p.name for p in sorted(data_root.iterdir()) if p.suffix in ('.npz', '.csv')])
 
-@app.route("/data-review")
-def data_review():
-    return render_template("data-review.html")
+    @app.get('/api/sessions/<session_id>')
+    def session_detail(session_id):
+        path = safe_session(data_root, session_id)
+        metadata = json.loads((path / 'metadata.json').read_text())
+        return jsonify(metadata=metadata, files=[str(p.relative_to(path)) for p in sorted(path.rglob('*')) if p.is_file() and p.suffix != '.partial' and not p.is_symlink()])
 
-@app.route("/gnss")
-def gnss_page():
-    return render_template("gnss.html")
+    @app.get('/api/sessions/<session_id>/profile')
+    def saved_profile(session_id):
+        path = safe_session(data_root, session_id)
+        chunk = max(0, request.args.get('chunk', 0, type=int))
+        files = sorted(path.glob('chunk_*.npz'))
+        if chunk >= len(files):
+            raise ValueError('Chunk does not exist')
+        with np.load(files[chunk], allow_pickle=False) as a:
+            index = min(max(0, request.args.get('chirp', 0, type=int)), len(a['profiles'])-1)
+            rp = a['profiles'][index]
+            return jsonify(ranges_m=a['ranges_m'].tolist(), db=(20*np.log10(np.maximum(abs(rp), 1e-12))).tolist(), phase_rad=np.angle(rp).tolist(), chunk=chunk, chirp=index)
 
-if __name__ == "__main__":
-    app.run(debug=True, port=5000, host="0.0.0.0")
+    @app.get('/api/sessions/<session_id>/files/<path:filename>')
+    def session_file(session_id, filename):
+        parent = safe_session(data_root, session_id)
+        path = (parent / filename).resolve()
+        if not path.is_relative_to(parent) or not path.is_file() or path.suffix == '.partial':
+            raise ValueError('File not found')
+        return send_file(path, as_attachment=request.args.get('download') == '1')
+
+    @app.get('/api/sessions/<session_id>/download')
+    def download_session(session_id):
+        path = safe_session(data_root, session_id)
+        meta = json.loads((path / 'metadata.json').read_text())
+        if meta['status'] == 'recording' or jobs.running:
+            raise ValueError('Stop recording/reconstruction before downloading the complete session')
+        def archive():
+            for file in sorted(path.rglob('*')):
+                if not file.is_file() or file.is_symlink() or file.suffix == '.partial':
+                    continue
+                info = tarfile.TarInfo(session_id + '/' + str(file.relative_to(path)))
+                info.size, info.mtime, info.mode = file.stat().st_size, int(file.stat().st_mtime), 0o644
+                yield info.tobuf(format=tarfile.PAX_FORMAT)
+                with file.open('rb') as f:
+                    while block := f.read(1024*1024):
+                        yield block
+                yield b'\0' * (-info.size % 512)
+            yield b'\0' * 1024
+        return Response(archive(), mimetype='application/x-tar', headers={'Content-Disposition': f'attachment; filename="{session_id}.tar"'})
+
+    @app.get('/api/legacy/<filename>')
+    def legacy(filename):
+        path = (data_root / filename).resolve()
+        if path.parent != data_root or not path.is_file() or path.suffix not in ('.csv', '.npz'):
+            raise ValueError('Legacy file not found')
+        if request.args.get('download') == '1':
+            return send_file(path, as_attachment=True)
+        result = {'name': filename, 'warning': 'Legacy data: missing metadata is unknown; no inferred trajectory or phase qualification.'}
+        if path.suffix == '.npz':
+            with np.load(path, allow_pickle=False) as a:
+                result['fields'] = {k: {'shape': a[k].shape, 'dtype': str(a[k].dtype)} for k in a.files}
+                if 'profiles' in a:
+                    rp = a['profiles']
+                    if rp.ndim == 2 and np.iscomplexobj(rp):
+                        result['db'] = (20*np.log10(np.maximum(abs(rp[0]), 1e-12))).tolist()
+                        result['axis'] = a['ranges_m'].tolist() if 'ranges_m' in a else list(range(rp.shape[1]))
+                        result['axis_units'] = 'm' if 'ranges_m' in a else 'bin'
+        else:
+            with path.open(newline='') as f:
+                reader = csv.DictReader(f)
+                result['columns'] = reader.fieldnames
+                row = next(reader, None)
+                if row:
+                    bins = sorted(int(m.group(1)) for k in row if (m := re.fullmatch(r'bin_(\d+)_real', k)))
+                    if bins and all(f'bin_{j}_imag' in row for j in bins):
+                        rp = np.array([complex(float(row[f'bin_{j}_real']), float(row[f'bin_{j}_imag'])) for j in bins])
+                        result.update(db=(20*np.log10(np.maximum(abs(rp), 1e-12))).tolist(), axis=bins, axis_units='bin')
+        return jsonify(result)
+
+    @app.route('/api/jobs', methods=['GET', 'POST'])
+    def imaging_jobs():
+        if request.method == 'GET':
+            return jsonify(jobs.status())
+        body = json_body()
+        return jsonify(jobs.start(body.get('session_id', ''), body.get('settings', {})))
+
+    @app.post('/api/jobs/cancel')
+    def cancel_job():
+        return jsonify(jobs.cancel())
+
+    return app
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='Phaser SAR dashboard')
+    parser.add_argument('--host', default='0.0.0.0')
+    parser.add_argument('--port', type=int, default=5001)
+    args = parser.parse_args()
+    app = create_app()
+    app.config['RADAR_PORT'] = args.port
+    try:
+        app.run(host=args.host, port=args.port, debug=False, threaded=True, use_reloader=False)
+    finally:
+        app.extensions['cleanup']()

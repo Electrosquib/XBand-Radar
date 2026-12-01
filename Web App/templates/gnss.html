@@ -1,70 +1,10 @@
-{% extends "base.html" %}
-{% block title %}
-Global Navigation Satellite System (GNSS) 
-{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Positioning{% endblock %}
+{% block page %}gnss{% endblock %}
 {% block content %}
-<div class="top-gnss">
-    <div class="left-gnss">
-    <section class="gnss-card">
-        <div class="gnss-section">
-            <h4>Position & Fix</h4>
-            <dl>
-                <div><dt>Fix Status</dt><dd id="gnss-fix">Unknown</dd></div>
-                <div><dt>Latitude</dt><dd id="gnss-lat">—</dd></div>
-                <div><dt>Longitude</dt><dd id="gnss-lon">—</dd></div>
-                <div><dt>Altitude (MSL)</dt><dd id="gnss-alt">—</dd></div>
-                <div><dt>Satellites Used</dt><dd id="gnss-sats">—</dd></div>
-                <div><dt>HDOP</dt><dd id="gnss-hdop">—</dd></div>
-                <div><dt>Correction Age</dt><dd id="gnss-correction-age">—</dd></div>
-            </dl>
-        </div>
-        <div class="gnss-section">
-            <h4>Receiver Connection</h4>
-            <dl>
-                <div><dt>Status</dt><dd id="receiver-status" class="status" data-state="unknown">Unknown</dd></div>
-                <div><dt>Last Update</dt><dd id="receiver-update">—</dd></div>
-                <div><dt>Port</dt><dd id="receiver-port">—</dd></div>
-            </dl>
-        </div>
-        <div class="gnss-section">
-            <h4>BLE Link</h4>
-            <dl>
-                <div><dt>Status</dt><dd id="ble-status" class="status" data-state="unknown">Unknown</dd></div>
-                <div><dt>Device</dt><dd id="ble-name">—</dd></div>
-                <div><dt>Address</dt><dd id="ble-address">—</dd></div>
-                <div><dt>Signal (RSSI)</dt><dd id="ble-rssi">—</dd></div>
-                <div><dt>Last Packet</dt><dd id="ble-last-packet">—</dd></div>
-                <div><dt>Receive Rate</dt><dd id="ble-rx-rate">—</dd></div>
-                <div><dt>Transmit Rate</dt><dd id="ble-tx-rate">—</dd></div>
-            </dl>
-        </div>
-    </section>
-</div>
-<div class="gnss-table">
-<table>
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Time</th>
-            <th>Latitude</th>
-            <th>Longitude</th>
-            <th>GPS Quality</th>
-            <th>Satellites</th>
-            <th>HDOP</th>
-            <th>Altitude</th>
-            <th>Altitude Units</th>
-            <th>Geoid Separation</th>
-            <th>Geoid Units</th>
-            <th>Data Age</th>
-            <th>Reference Station ID</th>
-        </tr>
-    </thead>
-    <tbody id="gnss-rows"></tbody>
-</table>
-</div>
-</div>
-{% endblock %}
-
-{% block scripts %}
-<script src="{{ url_for('static', filename='script.js') }}" defer></script>
+<p class="intro">The tested BLE correction bridge forwards RTCM to the rover. Navigation is recorded independently and matched to chirps during processing.</p>
+<section class="card"><div class="section-heading"><h2>RTCM bridge</h2><span id="bridge-state" class="badge">Stopped</span></div><div class="button-row"><button id="bridge-start">Start positioning bridge</button><button id="bridge-stop" class="secondary">Stop bridge</button></div><p class="muted">Configure the serial device with RADAR_GNSS_PORT before starting the server. Corrections are forwarded using the existing BLE service.</p></section>
+<div class="stats"><article><span>FIX</span><strong id="gnss-fix">—</strong><small id="gnss-sats">No satellites reported</small></article><article><span>POSITION AGE</span><strong id="nav-age">—</strong><small>Host receive clock</small></article><article><span>CORRECTION AGE</span><strong id="correction-age">—</strong><small>From rover GGA</small></article><article><span>ALTITUDE MSL</span><strong id="altitude">—</strong><small>Geoid separation retained separately</small></article></div>
+<section class="card"><h2>Navigation integrity</h2><p class="notice">Attitude is unavailable in the current positioning bridge. Keep orientation fixed and configure the antenna lever arm. GGA has no date; time-of-day and host UTC are retained separately. Without PPS or measured latency, timing and trajectory remain unverified.</p><pre id="gnss-detail">Waiting for rover data.</pre></section>
+<section class="card"><h2>Recent fixes</h2><div class="table-scroll"><table><thead><tr><th>ID</th><th>GNSS time</th><th>Latitude</th><th>Longitude</th><th>Fix</th><th>Satellites</th><th>HDOP</th><th>MSL (m)</th><th>Geoid (m)</th><th>Correction age (s)</th></tr></thead><tbody id="gnss-rows"></tbody></table></div></section>
 {% endblock %}

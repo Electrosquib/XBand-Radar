@@ -1,0 +1,5 @@
+# Install torch FIRST, then build TorchBP with --no-build-isolation.
+# See scripts/setup_torchbp.sh and README.md. Core acquisition does not import torch.
+torch>=2.6,<3
+ninja>=1.11
+packaging>=24

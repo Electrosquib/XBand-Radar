@@ -1,6 +1,9 @@
-{% extends "base.html" %}
-{% block title %}
-Data Review
-{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Data Review{% endblock %}
+{% block page %}review{% endblock %}
 {% block content %}
+<p class="intro">Inspect saved complex profiles, acquisition metadata and reconstruction outputs.</p>
+<section class="card"><div class="section-heading"><h2>Sessions</h2><button id="refresh-sessions" class="secondary">Refresh</button></div><div id="sessions" class="session-list"></div></section>
+<section id="review-detail" class="card" hidden><div class="section-heading"><h2 id="review-title">Session</h2><a id="download-session" class="button" href="#">Download session (.tar)</a></div><p id="review-quality" class="notice"></p><div class="button-row"><label>Chunk<input id="review-chunk" type="number" min="0" value="0"></label><label>Chirp in chunk<input id="review-chirp" type="number" min="0" value="0"></label><button id="load-profile" class="secondary">View profile</button><button id="replay" class="secondary">Load as replay source</button></div><canvas id="profile" class="plot" aria-label="Saved profile magnitude"></canvas><div class="scale-controls"><label>Minimum dB<input id="db-min" type="number" value="-20"></label><label>Maximum dB<input id="db-max" type="number" value="80"></label></div><details><summary>Metadata and files</summary><pre id="metadata"></pre><div id="session-files" class="file-list"></div></details></section>
+<section class="card"><h2>Legacy captures</h2><p class="muted">Existing CSV and NPZ files remain available. Unknown frequencies, time alignment and positions are never inferred.</p><select id="legacy-select" aria-label="Legacy capture"><option value="">Select a file</option></select><a id="legacy-download" hidden>Download original</a><canvas id="legacy-profile" class="plot" aria-label="Legacy profile magnitude" hidden></canvas><pre id="legacy-detail"></pre></section>
 {% endblock %}

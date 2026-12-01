@@ -5,15 +5,16 @@ from bleak import BleakClient, BleakScanner
 import pynmea2
 import requests
 import datetime
+import os
 
-PORT = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
-BAUD = 115200
+PORT = os.environ.get("RADAR_GNSS_PORT", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")
+BAUD = int(os.environ.get("RADAR_GNSS_BAUD", "115200"))
 SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 GPS_UTC_OFFSET = 18
-API_URI = "http://127.0.0.1:5000/api/gnss"
+API_URI = os.environ.get("RADAR_API_URI", "http://127.0.0.1:5000/api/gnss")
 
-def post_to_api(nmea, imu, API_URI=API_URI):
+def post_to_api(nmea, imu=None, API_URI=API_URI, raw_nmea=None):
     """
     GNSS Data Format:
     {
@@ -32,7 +33,12 @@ def post_to_api(nmea, imu, API_URI=API_URI):
     }
     """
     nmea_data = {
-        "timestamp": nmea.timestamp.strftime("%H:%M:%S"),
+        "timestamp": nmea.timestamp.isoformat(timespec="microseconds"),
+        "raw_nmea": raw_nmea if raw_nmea is not None else str(nmea),
+        "date_valid": False,
+        "date_source": "GGA contains time of day only; host reception date retained separately",
+        "source_received_monotonic_ns": time.monotonic_ns(),
+        "source_received_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "lat": float(nmea.latitude),
         "lon": float(nmea.longitude),
         "gps_qual": int(nmea.gps_qual),
@@ -44,13 +50,16 @@ def post_to_api(nmea, imu, API_URI=API_URI):
         "geo_sep_units": str(nmea.geo_sep_units),
         "data_age": float(nmea.age_gps_data) if nmea.age_gps_data else None,
         "ref_station_id": int(nmea.ref_station_id) if nmea.ref_station_id else None,
-        "u": imu[0],
-        "v": imu[1],
-        "w": imu[2]
+        "u": None,
+        "v": None,
+        "w": None,
+        "attitude": None
     }
     try:
-        requests.post(API_URI, json=nmea_data)
-    except: pass
+        response = requests.post(API_URI, json=nmea_data, timeout=1)
+        response.raise_for_status()
+    except requests.RequestException as error:
+        print(f"GNSS API delivery failed: {error}", flush=True)
     
 def bits(data, start, width):
     value = int.from_bytes(data, "big")
@@ -212,8 +221,11 @@ async def monitor_nmea(rover, checker):
                 text = line.decode("ascii", errors="replace").strip()
                 checker.update_nmea(text)
                 if text.split(",")[0].endswith("GGA"):
-                    nmea = pynmea2.parse(text)
-                    post_to_api(nmea, [0, 0, 0])            # ADD IN IMU DATA HERE!!!!!!!!!!!!!!!!!!
+                    try:
+                        nmea = pynmea2.parse(text, check=True)
+                        await asyncio.to_thread(post_to_api, nmea, raw_nmea=text)
+                    except (pynmea2.ParseError, ValueError, TypeError) as error:
+                        print(f"Invalid GGA: {error}", flush=True)
             if len(buffer) > 16384:
                 buffer.clear()
         await asyncio.sleep(0.01)

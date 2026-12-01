@@ -219,3 +219,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Runtime SAR sessions and navigation; retain historical checked-in captures.
+Data/*/
+Data/navigation.sqlite3*
+Data/.acquisition.lock
+*.partial

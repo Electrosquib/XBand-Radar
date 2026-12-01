@@ -1,7 +1,11 @@
-# Web App Instructions
-1. Inside the root, run "wsl" if you are on windows
-2. cd "Web App"
-3. Activate virtual environment: "source ../.venv/bin/activate"
-4. python api.py. This shoudl give you a URL
-5. Inside a browser, paste the URL (http://127.0.0.1:5000/ or something like that)
-6. 
+# Run the dashboard
+
+From the repository root with the virtual environment active:
+
+```sh
+python 'Web App/api.py'
+```
+
+Open `http://<pi-address>:5000/`. The app starts disconnected in simulator mode. Set the Phaser/Pluto URIs and RF parameters in Collection, apply settings, then connect. Start the optional positioning bridge explicitly from Positioning. No IMU is required; enter fixed antenna heading, tilt and lever arm.
+
+See [the project README](../README.md) for installation, CPU TorchBP setup, phase qualification and data format. Hardware phase stability, timing and trajectory accuracy require measured validation.

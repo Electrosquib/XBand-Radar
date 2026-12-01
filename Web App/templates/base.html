@@ -1,46 +1,25 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-    <title>Radar Dashboard</title>
-    <head>
-        <script src="https://cdn.plot.ly/plotly-4.1.1.min.js" charset="utf-8"></script>
-    </head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}Phaser SAR{% endblock %} · X-Band</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
-<body>
-    <div id="main">
-        <div class="left-panel">
-            <h2>Pipeline</h2>
-            <div class="panel-item {% if request.path == '/data-collection' %}active{% endif %}">
-                <div class="panel-num">1</div>
-                <a href="/data-collection" class="panel-text">Data Collection</a>
-            </div>
-            <div class="panel-item {% if request.path == '/data-review' %}active{% endif %}">
-                <div class="panel-num">2</div>
-                <a href="/data-review" class="panel-text">Data Review</a>
-            </div>
-            <div class="panel-item {% if request.path == '/gnss' %}active{% endif %}">
-                <div class="panel-num">3</div>
-                <a href="/gnss" class="panel-text">GNSS</a>
-            </div>
-            <div class="panel-item {% if request.path == '/imu' %}active{% endif %}">
-                <div class="panel-num">3</div>
-                <a href="/imu" class="panel-text">IMU</a>
-            </div>
-        </div>
-        <div class="right-panel">
-            <div class="top-bar">
-                <div class="title">{% block title %}{% endblock %}</div>
-                <div class="logo">
-                    <img src="{{ url_for('static', filename='images/logo.png') }}" alt="UH Manoa logo" width="60" height="60">
-                </div>
-            </div>
-            {% block content %}{% endblock %}
-        </div>
-    </div>
-<script src="https://code.jquery.com/jquery-3.7.1.min.js" defer></script>
-{% block scripts %}{% endblock %}
+<body data-page="{% block page %}{% endblock %}">
+<aside class="sidebar">
+  <a class="brand" href="/">X<span>Band</span><small>PHASER SAR CONSOLE</small></a>
+  <nav aria-label="Main navigation">
+    {% for path, label, icon in [('/data-collection','Collection','◉'),('/data-review','Data Review','▤'),('/gnss','Positioning','⌖'),('/backprojection','Backprojection','▦')] %}
+    <a href="{{ path }}" class="{% if request.path == path or (request.path == '/' and path == '/data-collection') %}active{% endif %}"><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="sidebar-footer">ADALM-PHASER / CN0566<br>Complex FMCW acquisition<br><span id="sidebar-mode">Hardware disconnected</span></div>
+</aside>
+<main>
+  <header><div><p class="eyebrow">X-BAND SYNTHETIC APERTURE RADAR</p><h1>{{ self.title() }}</h1></div><span class="badge" id="state">Disconnected</span></header>
+  <div id="error" role="alert" hidden></div>
+  {% block content %}{% endblock %}
+</main>
 </body>
 </html>
