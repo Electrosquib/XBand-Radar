@@ -178,7 +178,11 @@ class Phaser:
                         "frame_length_ms": float(tdd.frame_length_ms), "frequency_div4_hz": float(p.frequency),
                         "bandwidth_div4_hz": float(p.freq_dev_range), "step_div4_hz": float(p.freq_dev_step)}
             if readback["sample_rate_hz"] != cfg.sample_rate_hz or abs(readback["ramp_time_us"] - cfg.ramp_time_us) > .01:
-                raise RuntimeError("Hardware quantized sample rate/ramp: update requested configuration to readback")
+                raise RuntimeError(
+                    "Hardware quantized sample rate/ramp: "
+                    f"sample rate requested {cfg.sample_rate_hz} Hz, readback {readback['sample_rate_hz']} Hz; "
+                    f"ramp requested {cfg.ramp_time_us} us, readback {readback['ramp_time_us']:.12g} us. "
+                    "Acquisition blocked because timing must match the range/phase processing.")
             if abs(readback["frame_length_ms"] * cfg.sample_rate_hz / 1000 - cfg.frame_samples) > .1:
                 raise RuntimeError("TDD readback does not match chirp slicing")
             if abs(readback["frequency_div4_hz"] * 4 - (cfg.rf_start_hz + cfg.rx_lo_hz + cfg.tone_hz)) > 2:

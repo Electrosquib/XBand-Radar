@@ -48,7 +48,7 @@ python 'Web App/api.py'
 
 Open `http://<phaser-pi-address>:5000/` from your browser. For a local-only server, add `--host 127.0.0.1`. To select another port, add `--port 5050`. Use this hardware-control server on a trusted local network. All browser assets are local; internet access is not needed during collection.
 
-The app initially selects **Simulator** and does not open a radio or start the BLE bridge on import/startup. Choose **Phaser + Pluto**, apply settings, and connect explicitly. Configuration is held for the server lifetime and copied completely into each saved session. Use the configuration JSON editor to copy/paste presets between server launches.
+On the first launch the app selects **Simulator**. **Apply settings** validates and atomically saves the full configuration, including both IIO URIs and RF parameters, to `Data/settings.json`. These settings load on subsequent server starts and Pi reboots, provided the server uses the same data directory. Startup remains disconnected: connect explicitly to start the radio. Phase qualification must be repeated after restarting. Invalid saved settings produce a status error and fall back to defaults. Configuration is also copied completely into each saved session. Use the configuration JSON editor to copy/paste presets between systems.
 
 Use a single server process; the acquisition lock prevents two workers from controlling the same data directory. `RADAR_DATA_DIR` can override `Data/`. Keep adequate free disk space: default raw captures are roughly 1 MiB per 32-chirp burst, before profiles and metadata.
 

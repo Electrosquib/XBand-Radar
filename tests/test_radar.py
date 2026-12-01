@@ -135,6 +135,52 @@ class NavigationTests(unittest.TestCase):
 
 
 class StorageServiceTests(unittest.TestCase):
+    def test_settings_survive_restart_without_connecting(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = RadarService(root)
+            configured = dict(mode='hardware', phaser_uri='ip:127.0.0.1',
+                              sdr_uri='ip:phaser.local:50901', rx_gain_db=35)
+            try:
+                service.command('configure', config=configured)
+                expected = json.loads(json.dumps(service.status()['config']))
+            finally:
+                service.shutdown()
+            with patch('radar.service.open_device') as open_radio:
+                restored = RadarService(root)
+                self.assertEqual(restored.status()['config'], expected)
+                self.assertEqual(restored.state, 'disconnected')
+                self.assertIsNone(restored.qualification)
+                self.assertIsNone(restored.device)
+                open_radio.assert_not_called()
+
+    def test_invalid_or_unsavable_settings_preserve_configuration(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = RadarService(root)
+            try:
+                service.command('configure', config=dict(rx_gain_db=35))
+                saved = service.settings_path.read_bytes()
+                expected = service.cfg
+                with self.assertRaises(ValueError):
+                    service.command('configure', config=dict(sample_rate_hz=-1))
+                with patch('radar.service.atomic_json', side_effect=OSError('Disk full')):
+                    with self.assertRaisesRegex(ValueError, 'Disk full'):
+                        service.command('configure', config=dict(rx_gain_db=40))
+                self.assertEqual(service.cfg, expected)
+                self.assertEqual(service.settings_path.read_bytes(), saved)
+            finally:
+                service.shutdown()
+
+    def test_invalid_saved_settings_report_error_and_use_defaults(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'settings.json'
+            for content in ('{broken', '{"sample_rate_hz": -1}'):
+                path.write_text(content)
+                service = RadarService(root)
+                self.assertEqual(service.state, 'disconnected')
+                self.assertEqual(service.cfg.mode, 'simulator')
+                self.assertIn('Could not load saved settings', service.error)
+                self.assertEqual(path.read_text(), content)
+
     @unittest.skipIf(pointer_bits() == 32, '32-bit runtime uses NumPy, without Torch')
     def test_missing_torch_explains_setup(self):
         with tempfile.TemporaryDirectory() as directory:

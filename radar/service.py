@@ -44,6 +44,14 @@ class RadarService:
         self.last_positions = []
         self.origin = None
         self.jobs = None
+        self.settings_path = self.root / "settings.json"
+        try:
+            with self.settings_path.open() as saved:
+                self.cfg = RadarConfig.from_dict(json.load(saved))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            self.error = f"Could not load saved settings; using defaults: {error}"
 
     def start_worker(self):
         with self.lock:
@@ -77,8 +85,11 @@ class RadarService:
         if action == "configure":
             if self.state not in ("disconnected", "error"):
                 raise ValueError("Disconnect before changing configuration")
-            self.cfg = RadarConfig.from_dict(args["config"])
+            configured = RadarConfig.from_dict(args["config"])
+            atomic_json(self.settings_path, asdict(configured))
+            self.cfg = configured
             self.qualification = None
+            self.error = None
         elif action == "connect":
             if self.state not in ("disconnected", "error"):
                 raise ValueError("Already connected")
