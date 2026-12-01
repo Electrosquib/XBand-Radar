@@ -1,0 +1,6 @@
+# Optional legacy offline examples, not required for recording or NumPy imaging.
+scipy>=1.7
+numba>=0.56
+Pillow>=8
+soundfile>=0.10
+paramiko>=2.12

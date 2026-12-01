@@ -1,20 +1,41 @@
 # XBand-Radar
 
-A local acquisition and imaging console for ADALM-PHASER (CN0566) and PlutoSDR. The web app records **raw complex IQ from both receivers, individual complex chirp profiles, acquisition settings, and navigation** under `Data/`. It includes simulator/replay sources, a stationary-reflector phase test, session review/download, and CPU TorchBP backprojection.
+A local acquisition and imaging console for ADALM-PHASER (CN0566) and PlutoSDR. The web app records **raw complex IQ from both receivers, individual complex chirp profiles, acquisition settings, and navigation** under `Data/`. It includes simulator/replay sources, a stationary-reflector phase test, session review/download, and coherent CPU backprojection (NumPy on 32-bit Kuiper, with TorchBP available on 64-bit hosts).
 
 The system works **without an IMU**. Keep the assembly orientation fixed, enter its heading/tilt, and measure the GNSS-to-radar phase-center offset. An optional future `attitude` object can be recorded, but this version deliberately uses the configured fixed orientation for geometry.
 
 ## Install and start
 
-Use 64-bit Raspberry Pi OS, Python 3.11 or newer, the standard Phaser/Pluto connections, and Pluto firmware with the new `adi.tddn` engine (0.39 or later). Install the platform libiio library and the Phaser calibration files as described by Analog Devices. Do not replace working Phaser firmware merely to run this app; the connect step checks required capabilities.
+The acquisition server supports **32-bit ADI Kuiper** and 64-bit Linux/macOS with Python 3.7 or newer. Keep the working Kuiper kernel, Phaser overlay, libiio installation, and calibration files. Pluto still needs two RX/TX channels and the new `adi.tddn` TDD engine (firmware 0.39 or later). OS bitness does not change that firmware requirement.
+
+On the Kuiper Pi, copy this working tree without its Mac `.venv`, then run from the repository root:
 
 ```sh
-python3 -m venv .venv --system-site-packages
+sudo apt update
+sudo apt install python3-venv python3-pip python3-numpy python3-matplotlib bluez build-essential python3-dev
+bash scripts/setup_kuiper.sh
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-export RADAR_GNSS_PORT=/dev/serial/by-id/your-rover-device
 python 'Web App/api.py'
 ```
+
+The helper creates a `--system-site-packages` environment and installs the web/GNSS dependencies while retaining Kuiper's native NumPy, Matplotlib and ADI IIO stack. It checks the Python version, NumPy version and required `adi` classes without opening the radio. If the image's `pyadi-iio` lacks `tddn`, install a compatible version **inside the venv**, for example `python -m pip install pyadi-iio==0.0.16`, and rerun the helper. NumPy must be at least 1.17. Older images need updated native scientific packages or a newer Kuiper image. Do not run `sudo pip` against Kuiper's working system installation.
+
+Set the rover device before starting the server if using GNSS:
+
+```sh
+export RADAR_GNSS_PORT=/dev/serial/by-id/your-rover-device
+```
+
+For a fresh 64-bit host, install its platform libiio library, then use:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python 'Web App/api.py'
+```
+
+`requirements-analysis.txt` is optional for the older offline processing examples. Acquisition and NumPy imaging do not require SciPy, Numba, PyTorch, or TorchBP. The GNSS bridge works without an IMU and supports Python 3.7's executor API.
 
 Open `http://<phaser-pi-address>:5000/` from your browser. For a local-only server, add `--host 127.0.0.1`. To select another port, add `--port 5050`. Use this hardware-control server on a trusted local network. All browser assets are local; internet access is not needed during collection.
 
@@ -49,27 +70,32 @@ Software preservation is only one part of physical SAR coherence:
 
 The session therefore reports RF stability, hardware convention, timing and trajectory verification separately. Recording is always available for diagnostic work. Hardware imaging requires explicitly selecting **Experimental hardware imaging** until those quantities have independent evidence. Missing positions remain excluded even in experimental mode. There is no claim of measured hardware phase accuracy from simulation alone.
 
-## CPU backprojection on the Pi or Mac
+## Backprojection on 32-bit Kuiper and 64-bit hosts
 
-Install PyTorch and build the pinned TorchBP C++ extension **against the same installed PyTorch**. On 64-bit Linux, with the virtual environment active:
+The Backprojection tab exposes an explicit engine selector:
+
+| Engine | Behavior |
+| --- | --- |
+| Auto | NumPy with 32-bit Python; TorchBP with 64-bit Python |
+| NumPy CPU | Local coherent backprojection without PyTorch, on either architecture |
+| TorchBP CPU | Compiled extension on a supported 64-bit host |
+
+Architecture detection uses **Python pointer size**, so a 64-bit kernel with 32-bit userspace correctly selects NumPy. The selected engine and runtime are saved in session/job metadata and shown in the UI. A missing TorchBP installation on a 64-bit host remains an explicit error; select NumPy instead if desired. Range compression retains float64/complex128 intermediate calculations on either architecture; 32-bit Python does not imply 32-bit phase calculations.
+
+On the 32-bit Pi, no Torch installation is needed. Start with **128×128** images (maximum 512×512). NumPy uses bounded pixel blocks, linear complex range interpolation, and the same positive carrier compensation/recorded phase reference as the TorchBP adapter. It is slower, particularly for large apertures; it preserves complex data and does not average magnitudes or change the acquisition pipeline. A separate process handles reconstruction, and acquisition must be disconnected first.
+
+In Backprojection, select a completed/interrupted session, RX channel, aperture/range gates, ENU bounds, and plane height. Missing/unbracketed positions remain excluded. Hardware scans still need the explicit experimental option until their timing, phase convention and trajectory accuracy have independent evidence.
+
+Outputs under `Data/<session>/reconstructions/<job>/` are identical for both engines: `image.npz` holds the complex image and half-open axes, `preview.png` is relative dB, and `job.json` records engine, settings, exclusions and runtime. Input chunks, raw IQ, int64 nanosecond timestamps and navigation records use the same portable format on both architectures. Transfer a saved session to the Mac to reconstruct it with TorchBP if preferred.
+
+To install TorchBP on **64-bit** Linux/macOS, activate the corresponding host's virtual environment. On Linux install the compiler/runtime first:
 
 ```sh
 sudo apt-get install build-essential git libgomp1
 bash scripts/setup_torchbp.sh
 ```
 
-On macOS, install Homebrew's `libomp` if it is missing, then use the same helper with the virtual environment active:
-
-```sh
-brew install libomp
-bash scripts/setup_torchbp.sh
-```
-
-The helper installs the CPU dependencies, builds with `USE_CUDA=0 MAX_JOBS=1`, and checks the actual CPU Cartesian operation. On macOS it adapts the pinned source's compiler/linker flags for Apple Clang and Homebrew OpenMP; radar kernels remain unchanged. A Pi needs enough RAM for compilation (upstream estimates around 2 GiB per C++ compile, plus OS/linker memory); use a suitable build environment if necessary. Rebuild TorchBP after changing PyTorch. Upstream: [installation](https://github.com/Ttl/torchbp), [phase-reference conventions](https://ttl.github.io/torchbp/examples/fc_choice.html).
-
-In **Backprojection**, disconnect acquisition, choose a completed/interrupted session, select RX channel and aperture/range gates, and enter ENU image bounds and plane height. Start with 256×256 pixels. The job runs in a separate CPU process with two Torch threads, loads one input chunk at a time, and supports cancellation. Radio connection/recording are blocked during processing.
-
-Outputs are saved in `Data/<session>/reconstructions/<job>/`: `image.npz` contains the complex image and half-open east/north axes; `preview.png` is a relative dB image; `job.json` stores settings, progress, exclusions, dependencies and errors. A missing extension produces an explicit job failure and does not disable acquisition. No substitute backprojection engine is silently used.
+On macOS, install Homebrew `libomp` if missing, then run the same helper. The helper rejects 32-bit Python before attempting a Torch install and directs the user to the Kuiper setup instead. It builds the pinned extension against the installed PyTorch using `USE_CUDA=0 MAX_JOBS=1`, adapts Apple Clang flags on macOS, and checks the actual CPU operation. Rebuild TorchBP after changing PyTorch. Upstream: [installation](https://github.com/Ttl/torchbp), [phase conventions](https://ttl.github.io/torchbp/examples/fc_choice.html).
 
 ## Recording format and recovery
 
@@ -108,7 +134,7 @@ python -m unittest discover -s tests -v
 node --check 'Web App/static/dashboard.js'
 ```
 
-Tests cover complex phase and range, synthetic focusing, GNSS gap/midnight behavior and missing IMU, committed-record recovery, read-only replay, disk-failure shutdown, API recording/review/download, worker errors, and conflicting operations. `tests/test_torchbp.py` adds a real-extension comparison when TorchBP is installed.
+Tests cover complex phase and range, synthetic focusing, GNSS gap/midnight behavior and missing IMU, committed-record recovery, read-only replay, disk-failure shutdown, API recording/review/download, worker errors, and conflicting operations. `tests/test_kuiper.py` checks 32-bit capability selection, Python 3.7 syntax, int64 timestamp preservation, and complete NumPy imaging with Torch imports blocked. `tests/test_torchbp.py` compares both engines against an independent complex sum when the extension is installed. These are host tests and architecture simulations, not a claim of on-Pi hardware validation.
 
 Before declaring a hardware installation qualified: verify readbacks and the actual RF sweep; measure reflector phase over scan-length durations; check known displacement against predicted phase; measure radar/GNSS timing latency; quantify phase-center trajectory error; then run a controlled moving-aperture reflector scan and check target location, focus and sidelobes. Those physical tests require the connected radar and are not replaced by passing software tests.
 

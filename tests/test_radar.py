@@ -18,6 +18,7 @@ from radar.dsp import phase_metrics, range_compress
 from radar.imaging import prepare_chunk, run_job, validate_settings
 from radar.navigation import Navigation, interpolate, lever_arm
 from radar.service import RadarService
+from radar.runtime import pointer_bits
 from radar.storage import SessionWriter, recover_sessions
 
 
@@ -134,6 +135,7 @@ class NavigationTests(unittest.TestCase):
 
 
 class StorageServiceTests(unittest.TestCase):
+    @unittest.skipIf(pointer_bits() == 32, '32-bit runtime uses NumPy, without Torch')
     def test_missing_torch_explains_setup(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

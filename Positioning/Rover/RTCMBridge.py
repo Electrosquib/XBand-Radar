@@ -6,6 +6,12 @@ import pynmea2
 import requests
 import datetime
 import os
+from functools import partial
+
+
+async def run_blocking(function, *args, **kwargs):
+    """Python 3.7-compatible executor bridge (asyncio.to_thread needs 3.9)."""
+    return await asyncio.get_running_loop().run_in_executor(None, partial(function, *args, **kwargs))
 
 PORT = os.environ.get("RADAR_GNSS_PORT", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")
 BAUD = int(os.environ.get("RADAR_GNSS_BAUD", "115200"))
@@ -129,7 +135,7 @@ class RTCMChecker:
             return "MSM cell mask truncated"
 
         cells = bits(payload, 169, count) if count else 0
-        active_cells = cells.bit_count()
+        active_cells = bin(cells).count("1")
         more = bits(payload, 54, 1)
 
         if system == "GLONASS":
@@ -223,7 +229,7 @@ async def monitor_nmea(rover, checker):
                 if text.split(",")[0].endswith("GGA"):
                     try:
                         nmea = pynmea2.parse(text, check=True)
-                        await asyncio.to_thread(post_to_api, nmea, raw_nmea=text)
+                        await run_blocking(post_to_api, nmea, raw_nmea=text)
                     except (pynmea2.ParseError, ValueError, TypeError) as error:
                         print(f"Invalid GGA: {error}", flush=True)
             if len(buffer) > 16384:
@@ -260,7 +266,7 @@ async def bridge(verbose=False):
     print("[+] Opening rover serial...", flush=True)
     with serial.Serial(PORT, BAUD, timeout=0, write_timeout=1) as rover:
         for command in ("UNLOG", "CONFIG SBAS DISABLE", "GPGGA 1"):
-            await asyncio.to_thread(rover.write, (command + "\r\n").encode())
+            await run_blocking(rover.write, (command + "\r\n").encode())
             await asyncio.sleep(0.1)
 
         nmea_task = asyncio.create_task(monitor_nmea(rover, checker))
@@ -288,7 +294,7 @@ async def bridge(verbose=False):
                     if time.monotonic() - received_at > 2:
                         raise RuntimeError("UART is falling behind")
 
-                    written = await asyncio.to_thread(rover.write, data)
+                    written = await run_blocking(rover.write, data)
                     if written != len(data):
                         raise RuntimeError("Incomplete UART write")
 

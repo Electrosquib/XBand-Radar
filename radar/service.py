@@ -14,13 +14,14 @@ from .devices import open_device
 from .dsp import phase_metrics, range_compress
 from .navigation import Navigation, enu, interpolate, lever_arm
 from .storage import SessionWriter, atomic_json, recover_sessions, utc_now
+from . import runtime
 
 
 class RadarService:
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        self.cfg = RadarConfig()
+        self.cfg = RadarConfig(phaser_uri="ip:127.0.0.1") if runtime.pointer_bits() == 32 else RadarConfig()
         self.nav = Navigation()
         self.lock = threading.RLock()
         self.commands = queue.Queue(maxsize=16)

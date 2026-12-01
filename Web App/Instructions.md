@@ -1,5 +1,7 @@
 # Run the dashboard
 
+For 32-bit ADI Kuiper, run `bash scripts/setup_kuiper.sh` first, then activate `.venv`. The Backprojection tab automatically uses NumPy on 32-bit Python; PyTorch/TorchBP are not required.
+
 From the repository root with the virtual environment active:
 
 ```sh

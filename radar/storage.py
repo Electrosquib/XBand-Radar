@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import uuid
 import numpy as np
+from .runtime import capabilities
 
 
 def utc_now():
@@ -74,6 +75,7 @@ class SessionWriter:
         self.path = Path(root) / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + uuid.uuid4().hex[:8])
         self.path.mkdir(parents=True)
         self.metadata = {"schema_version": 1, "name": name, "id": self.path.name,
+                         "runtime": capabilities(),
                          "created_utc": utc_now(), "status": "recording", "chunks": 0,
                          "chirps": 0, "missing_captures": 0, "config": cfg.metadata(),
                          "phase_qualification": qualification, "coherence_segment": uuid.uuid4().hex,

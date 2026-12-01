@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from radar.service import RadarService
 from radar.imaging import ImagingJobs
+from radar.runtime import capabilities
 from radar.storage import safe_session, session_list
 
 
@@ -109,6 +110,7 @@ def create_app(data_root=None):
     @app.get('/api/status')
     def status():
         state = service.status()
+        state['runtime'] = capabilities()
         process = bridge['process']
         state['bridge'] = {'running': bool(process and process.poll() is None),
                            'exit_code': process.poll() if process else None}
@@ -211,7 +213,7 @@ def create_app(data_root=None):
     def session_file(session_id, filename):
         parent = safe_session(data_root, session_id)
         path = (parent / filename).resolve()
-        if not path.is_relative_to(parent) or not path.is_file() or path.suffix == '.partial':
+        if parent not in path.parents or not path.is_file() or path.suffix == '.partial':
             raise ValueError('File not found')
         return send_file(path, as_attachment=request.args.get('download') == '1')
 
@@ -229,7 +231,10 @@ def create_app(data_root=None):
                 info.size, info.mtime, info.mode = file.stat().st_size, int(file.stat().st_mtime), 0o644
                 yield info.tobuf(format=tarfile.PAX_FORMAT)
                 with file.open('rb') as f:
-                    while block := f.read(1024*1024):
+                    while True:
+                        block = f.read(1024*1024)
+                        if not block:
+                            break
                         yield block
                 yield b'\0' * (-info.size % 512)
             yield b'\0' * 1024
@@ -258,7 +263,12 @@ def create_app(data_root=None):
                 result['columns'] = reader.fieldnames
                 row = next(reader, None)
                 if row:
-                    bins = sorted(int(m.group(1)) for k in row if (m := re.fullmatch(r'bin_(\d+)_real', k)))
+                    bins = []
+                    for key in row:
+                        match = re.fullmatch(r'bin_(\d+)_real', key)
+                        if match:
+                            bins.append(int(match.group(1)))
+                    bins.sort()
                     if bins and all(f'bin_{j}_imag' in row for j in bins):
                         rp = np.array([complex(float(row[f'bin_{j}_real']), float(row[f'bin_{j}_imag'])) for j in bins])
                         result.update(db=(20*np.log10(np.maximum(abs(rp), 1e-12))).tolist(), axis=bins, axis_units='bin')

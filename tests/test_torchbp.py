@@ -11,6 +11,7 @@ from radar.storage import SessionWriter
 from test_radar import cfg, target_iq
 from radar.devices import Capture
 from radar.dsp import range_compress
+from radar.numpy_bp import backproject as numpy_backproject
 
 AVAILABLE = importlib.util.find_spec('torch') is not None and importlib.util.find_spec('torchbp') is not None
 
@@ -38,6 +39,9 @@ class TorchBPTests(unittest.TestCase):
                 sample=(1-alpha)*profiles[np.arange(len(pos)),lo]+alpha*profiles[np.arange(len(pos)),lo+1]
                 expected[i,j]=np.sum(sample*np.exp(4j*np.pi*c.phase_reference_hz*distance/C))
         np.testing.assert_allclose(image,expected,atol=.02,rtol=.005)
+        numpy_image=numpy_backproject(profiles,pos,grid,c.phase_reference_hz,c.range_spacing_m)
+        np.testing.assert_allclose(numpy_image,expected,atol=1e-8,rtol=1e-8)
+        np.testing.assert_allclose(image,numpy_image,atol=.02,rtol=.005)
 
     def test_full_saved_session_job_creates_artifacts(self):
         c=cfg()

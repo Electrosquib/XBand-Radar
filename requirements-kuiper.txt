@@ -1,0 +1,8 @@
+# Web/positioning dependencies. Install in a --system-site-packages
+# venv created by scripts/setup_kuiper.sh. NumPy, Matplotlib, and pyadi-iio come
+# from the working Kuiper image; do not upgrade its native IIO stack globally.
+Flask>=2.2,<4
+pyserial>=3.5
+bleak>=0.20
+pynmea2>=1.18
+requests>=2.28

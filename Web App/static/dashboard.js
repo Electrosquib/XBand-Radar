@@ -4,6 +4,7 @@ const page = document.body.dataset.page;
 const fixNames = {0:'No fix',1:'Standalone',2:'DGPS',4:'RTK fixed',5:'RTK float',6:'Estimated'};
 let config = null, lastStatus = null, lastFrame = null, reviewSession = null, legacyFrame = null;
 let waterfall = [], lastJobImage = '', navAfter = 0;
+let runtimeConfigured = false;
 const configKeys = ['mode','rx_gain_db','chirps_per_capture','max_range_m','phaser_uri','sdr_uri','sample_rate_hz','rx_lo_hz','rf_start_hz','bandwidth_hz','ramp_time_us','idle_time_us','tx_gain_db','tone_hz','raw_beat_sign','fft_oversample','heading_deg','tilt_deg','nav_latency_s','nav_time_uncertainty_s','max_nav_gap_s'];
 const stringKeys = new Set(['mode','phaser_uri','sdr_uri']);
 function put(id, text) { if ($(id)) $(id).textContent = text; }
@@ -32,8 +33,14 @@ function fillConfig(value) {
 function setDisabled(id, value) { if ($(id)) $(id).disabled = value; }
 function renderStatus(s) {
   lastStatus = s;
+  if(page === 'imaging' && s.runtime && !runtimeConfigured){
+    runtimeConfigured = true;
+    const bits = s.runtime.python_bits, pixels = s.runtime.recommended_image_pixels;
+    for(const axis of ['nx','ny']){ $('image-'+axis).value=pixels; $('image-'+axis).max=bits===32?512:1024; }
+    for(const option of $('image-engine').options) option.disabled=option.value==='torchbp' && bits===32;
+  }
   put('state', s.state.toUpperCase()); $('state').classList.toggle('recording',s.state === 'recording');
-  put('sidebar-mode',`${s.config.mode.toUpperCase()} · ${s.state}`);
+  put('sidebar-mode',`${s.config.mode.toUpperCase()} · ${s.state}${s.runtime ? ' · '+s.runtime.python_bits+' bit' : ''}`);
   put('source-label',s.config.mode === 'hardware' ? 'LIVE HARDWARE' : s.config.mode.toUpperCase());
   put('rate',s.chirps_per_second.toFixed(1));
   put('saved',s.saved_chirps == null ? '—' : s.saved_chirps.toLocaleString());
@@ -122,7 +129,7 @@ function drawTrajectory(points=[]) {
   if(points.length){xmin=Math.min(...points.map(p=>p[0]))-.25;xmax=Math.max(...points.map(p=>p[0]))+.25;ymin=Math.min(...points.map(p=>p[1]))-.25;ymax=Math.max(...points.map(p=>p[1]))+.25;}
   const a=axes(s,xmin,xmax,ymin,ymax,'East (m)','North (m)');s.ctx.strokeStyle='#6ee7e0';s.ctx.lineWidth=2;s.ctx.beginPath();
   points.forEach((p,i)=>{const x=a.l+(p[0]-xmin)/(xmax-xmin)*a.pw,y=a.t+(ymax-p[1])/(ymax-ymin)*a.ph;i?s.ctx.lineTo(x,y):s.ctx.moveTo(x,y);});s.ctx.stroke();
-  if(points.length){const p=points.at(-1);s.ctx.fillStyle='#65baff';s.ctx.beginPath();s.ctx.arc(a.l+(p[0]-xmin)/(xmax-xmin)*a.pw,a.t+(ymax-p[1])/(ymax-ymin)*a.ph,4,0,2*Math.PI);s.ctx.fill();}
+  if(points.length){const p=points[points.length-1];s.ctx.fillStyle='#65baff';s.ctx.beginPath();s.ctx.arc(a.l+(p[0]-xmin)/(xmax-xmin)*a.pw,a.t+(ymax-p[1])/(ymax-ymin)*a.ph,4,0,2*Math.PI);s.ctx.fill();}
 }
 function redraw(){drawProfile(lastFrame);drawWaterfall();drawTrajectory(lastFrame?.trajectory);if(legacyFrame)drawProfile(legacyFrame,$('legacy-profile'));}
 for(const id of ['db-min','db-max']) $(id)?.addEventListener('input',redraw);
@@ -190,7 +197,8 @@ async function loadFixes(){
 }
 function renderJob(job){
   put('job-state',job.status.toUpperCase());$('job-progress').value=job.progress||0;
-  put('job-detail',job.error || `${job.used_chirps??0} chirps used · ${job.excluded_chirps??0} excluded${job.status==='running'?' · CPU processing':''}`);
+  const engine=job.engine || lastStatus?.runtime?.default_imaging_engine || 'auto';
+  put('job-detail',job.error || `${engine.toUpperCase()} CPU · ${job.used_chirps??0} chirps used · ${job.excluded_chirps??0} excluded${job.status==='running'?' · processing':''}`);
   setDisabled('run-image',['running','queued'].includes(job.status)||lastStatus?.state!=='disconnected');
   setDisabled('cancel-image',!['running','queued'].includes(job.status));
   if(job.status==='complete' && job.id!==lastJobImage){lastJobImage=job.id;const base=`/api/sessions/${job.session_id}/files/reconstructions/${job.id}/`;
@@ -200,6 +208,7 @@ function renderJob(job){
 }
 $('imaging-form')?.addEventListener('submit',async event=>{
   event.preventDefault();try{const settings={};for(const key of ['channel','x_min','x_max','y_min','y_max','nx','ny','plane_height_m','range_min_m','range_max_m','first_chirp','last_chirp'])settings[key]=Number($('image-'+key).value);settings.allow_unverified=$('allow-unverified').checked;
+    settings.engine=$('image-engine').value;
     renderJob(await api('/api/jobs',{session_id:$('image-session').value,settings}));$('error').hidden=true;
   }catch(error){showError(error);}
 });

@@ -3,7 +3,9 @@ set -euo pipefail
 # Activate the project's virtual environment before running this helper.
 python - <<'PY'
 import platform, struct, sys
-if platform.system() not in ('Linux', 'Darwin') or struct.calcsize('P') != 8:
+if struct.calcsize('P') != 8:
+    sys.exit('This is 32-bit Python. Use bash scripts/setup_kuiper.sh; the Pi uses the NumPy CPU backprojection engine. TorchBP remains available on a 64-bit host.')
+if platform.system() not in ('Linux', 'Darwin'):
     sys.exit('TorchBP CPU setup supports 64-bit Linux and macOS.')
 print('Building CPU-only TorchBP for', platform.system(), platform.machine(), sys.version.split()[0])
 PY
