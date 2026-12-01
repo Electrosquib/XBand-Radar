@@ -18,7 +18,16 @@ source .venv/bin/activate
 python 'Web App/api.py'
 ```
 
-The helper creates a `--system-site-packages` environment and installs the web/GNSS dependencies while retaining Kuiper's native NumPy, Matplotlib and ADI IIO stack. It checks the Python version, NumPy version and required `adi` classes without opening the radio. If the image's `pyadi-iio` lacks `tddn`, install a compatible version **inside the venv**, for example `python -m pip install pyadi-iio==0.0.16`, and rerun the helper. NumPy must be at least 1.17. Older images need updated native scientific packages or a newer Kuiper image. Do not run `sudo pip` against Kuiper's working system installation.
+The helper creates a `--system-site-packages` environment and installs the web/GNSS dependencies while retaining Kuiper's system Matplotlib and ADI IIO stack. For Python <3.13 it constrains NumPy to `>=1.17,<2`, installing a compatible version inside the venv if necessary: legacy Kuiper Matplotlib binaries cannot load with NumPy 2.x. Python 3.13+ requires a matching NumPy-2-compatible Matplotlib from the image. It checks the Python version, NumPy/Matplotlib imports and required `adi` classes without opening the radio. If the image's `pyadi-iio` lacks `tddn`, install a compatible version **inside the venv**, for example `python -m pip install pyadi-iio==0.0.16`, and rerun the helper. Do not run `sudo pip` against Kuiper's working system installation.
+
+If an earlier installation reports `_ARRAY_API not found` or `numpy.core.multiarray failed to import` on the Python 3.9 Kuiper image, repair the venv and retry:
+
+```sh
+source .venv/bin/activate
+python -m pip install --force-reinstall 'numpy>=1.17,<2'
+python -c 'import numpy, matplotlib; print(numpy.__version__, matplotlib.__version__)'
+bash scripts/setup_kuiper.sh
+```
 
 Set the rover device before starting the server if using GNSS:
 

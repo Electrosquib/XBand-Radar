@@ -32,6 +32,12 @@ function fillConfig(value) {
 }
 function setDisabled(id, value) { if ($(id)) $(id).disabled = value; }
 function renderStatus(s) {
+  // Older mutation endpoints returned radar-only snapshots. Keep the last
+  // known summaries until the authoritative /api/status poll refreshes them.
+  s = {...lastStatus, ...s,
+    job: s.job || lastStatus?.job || {status:'unknown'},
+    bridge: s.bridge || lastStatus?.bridge || {running:false,exit_code:null},
+    runtime: s.runtime || lastStatus?.runtime};
   lastStatus = s;
   if(page === 'imaging' && s.runtime && !runtimeConfigured){
     runtimeConfigured = true;
@@ -48,7 +54,7 @@ function renderStatus(s) {
   put('disk',(s.free_bytes/2**30).toFixed(1)+' GiB');
   put('nav-age',s.gnss_age_s == null ? '—' : s.gnss_age_s.toFixed(2)+' s');
   put('fix-status',s.gnss ? (fixNames[s.gnss.gps_qual] || 'Unknown fix') : 'Waiting for positioning');
-  const idle = ['disconnected','error'].includes(s.state), busy = ['queued','running'].includes(s.job.status);
+  const idle = ['disconnected','error'].includes(s.state), busy = ['queued','running','unknown'].includes(s.job.status);
   setDisabled('connect',!idle || busy); setDisabled('disconnect',idle);
   setDisabled('config-fields',!idle || busy);
   setDisabled('record',s.state !== 'preview' || !!s.phase_test || s.config.mode === 'replay' || busy);
@@ -147,7 +153,7 @@ if(page==='collection'){
   for(let i=0;i<3;i++) $('lever-'+i).addEventListener('change',()=>{try{const value=JSON.parse($('config-json').value);value.lever_arm_m[i]=Number($('lever-'+i).value);$('config-json').value=JSON.stringify(value,null,2);}catch(error){showError(error);}});
   $('config-json').addEventListener('change',()=>{try{fillConfig(JSON.parse($('config-json').value));}catch(error){showError(error);}});
   $('config-form').addEventListener('submit',async event=>{
-    event.preventDefault();try {const value=JSON.parse($('config-json').value);const s=await api('/api/device/configure',value);fillConfig(s.config);renderStatus(s);$('error').hidden=true;}catch(error){showError(error);}
+    event.preventDefault();try {const value=JSON.parse($('config-json').value);const s=await api('/api/device/configure',value);fillConfig(s.config);await poll();$('error').hidden=true;}catch(error){showError(error);}
   });
   const events=new EventSource('/api/events');
   events.onmessage=event=>{try{lastFrame=JSON.parse(event.data);if(waterfall[0]?.length!==lastFrame.db[0].length)waterfall=[];waterfall.unshift(lastFrame.db[0]);waterfall=waterfall.slice(0,160);redraw();if(lastFrame.clipped)showError(new Error('ADC clipping detected. Stop and reduce RX gain before continuing.'));}catch(error){showError(error);}};
@@ -199,7 +205,7 @@ function renderJob(job){
   put('job-state',job.status.toUpperCase());$('job-progress').value=job.progress||0;
   const engine=job.engine || lastStatus?.runtime?.default_imaging_engine || 'auto';
   put('job-detail',job.error || `${engine.toUpperCase()} CPU · ${job.used_chirps??0} chirps used · ${job.excluded_chirps??0} excluded${job.status==='running'?' · processing':''}`);
-  setDisabled('run-image',['running','queued'].includes(job.status)||lastStatus?.state!=='disconnected');
+  setDisabled('run-image',['running','queued','unknown'].includes(job.status)||lastStatus?.state!=='disconnected');
   setDisabled('cancel-image',!['running','queued'].includes(job.status));
   if(job.status==='complete' && job.id!==lastJobImage){lastJobImage=job.id;const base=`/api/sessions/${job.session_id}/files/reconstructions/${job.id}/`;
     $('image-result').src=base+'preview.png';$('image-result').hidden=false;$('job-links').replaceChildren();

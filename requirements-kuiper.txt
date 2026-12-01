@@ -1,6 +1,8 @@
 # Web/positioning dependencies. Install in a --system-site-packages
-# venv created by scripts/setup_kuiper.sh. NumPy, Matplotlib, and pyadi-iio come
-# from the working Kuiper image; do not upgrade its native IIO stack globally.
+# venv created by scripts/setup_kuiper.sh. Retain system Matplotlib and IIO.
+# Legacy Kuiper Matplotlib is compiled against NumPy 1.x. Repair a NumPy 2.x
+# override inside the venv without uninstalling any system packages.
+numpy>=1.17,<2; python_version < "3.13"
 Flask>=2.2,<4
 pyserial>=3.5
 bleak>=0.20

@@ -65,6 +65,24 @@ def create_app(data_root=None):
     atexit.register(cleanup)
     app.extensions['cleanup'] = cleanup
 
+    def dashboard_status(state=None):
+        """Every dashboard state response includes the same service summaries."""
+        state = dict(service.status() if state is None else state)
+        state['runtime'] = capabilities()
+        process = bridge['process']
+        state['bridge'] = {'running': bool(process and process.poll() is None),
+                           'exit_code': process.poll() if process else None}
+        state['job'] = jobs.status()
+        return state
+
+    @app.context_processor
+    def asset_versions():
+        # Updated Pi files must not be paired with a cached older dashboard.
+        assets = ROOT / 'Web App/static'
+        version = max((assets / name).stat().st_mtime_ns
+                      for name in ('dashboard.js', 'styles.css'))
+        return {'asset_version': version}
+
     def json_body():
         body = request.get_json()
         if body is None:
@@ -109,20 +127,15 @@ def create_app(data_root=None):
 
     @app.get('/api/status')
     def status():
-        state = service.status()
-        state['runtime'] = capabilities()
-        process = bridge['process']
-        state['bridge'] = {'running': bool(process and process.poll() is None),
-                           'exit_code': process.poll() if process else None}
-        state['job'] = jobs.status()
-        return jsonify(state)
+        return jsonify(dashboard_status())
 
     @app.post('/api/device/<action>')
     def device_command(action):
         if action not in ('connect', 'disconnect', 'configure'):
             raise ValueError('Unknown device action')
         body = json_body()
-        return jsonify(service.command(action, **({'config': body} if action == 'configure' else {})))
+        state = service.command(action, **({'config': body} if action == 'configure' else {}))
+        return jsonify(dashboard_status(state))
 
     @app.post('/api/acquisition/<action>')
     def acquisition(action):
@@ -133,13 +146,14 @@ def create_app(data_root=None):
             result = service.command('stop')
         else:
             raise ValueError('Unknown acquisition action')
-        return jsonify(result)
+        return jsonify(dashboard_status(result))
 
     @app.post('/api/phase-test')
     def phase_test():
         body = json_body()
-        return jsonify(service.command('qualify', range_m=body.get('range_m', 4),
-                                       duration_s=body.get('duration_s', 30), channel=body.get('channel', 0)))
+        state = service.command('qualify', range_m=body.get('range_m', 4),
+                                duration_s=body.get('duration_s', 30), channel=body.get('channel', 0))
+        return jsonify(dashboard_status(state))
 
     @app.get('/api/events')
     def events():

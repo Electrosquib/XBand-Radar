@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{% block title %}Phaser SAR{% endblock %} · X-Band</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-  <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v=asset_version) }}">
+  <script src="{{ url_for('static', filename='dashboard.js', v=asset_version) }}" defer></script>
 </head>
 <body data-page="{% block page %}{% endblock %}">
 <aside class="sidebar">

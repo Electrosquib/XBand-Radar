@@ -250,9 +250,28 @@ class APITests(unittest.TestCase):
         self.assertEqual(result.status_code,200,result.get_json())
         return result.get_json()
 
+    def test_dashboard_command_responses_have_full_status(self):
+        def check(state):
+            self.assertIn('status',state['job'])
+            self.assertIn('running',state['bridge'])
+            self.assertIn('python_bits',state['runtime'])
+            self.assertIn('state',state)
+            self.assertIn('config',state)
+        check(self.client.get('/api/status').get_json())
+        check(self.post('/api/device/configure',dict(sample_rate_hz=1_000_000,chirps_per_capture=4)))
+        check(self.post('/api/device/connect'))
+        check(self.post('/api/phase-test',dict(range_m=4,duration_s=5)))
+        check(self.post('/api/acquisition/stop'))
+        check(self.post('/api/acquisition/start',dict(name='status contract')))
+        check(self.post('/api/acquisition/stop'))
+        check(self.post('/api/device/disconnect'))
+        html=self.client.get('/').get_data(as_text=True)
+        self.assertIn('dashboard.js?v=',html)
+
     def test_pages_and_settings_without_imu(self):
         for path in ['/','/data-review','/gnss','/backprojection']:
-            self.assertEqual(self.client.get(path).status_code,200)
+            response=self.client.get(path)
+            self.assertEqual(response.status_code,200,(path,response.get_data(as_text=True)[:500]))
         config=self.post('/api/device/configure',dict(phaser_uri='ip:test.local',sdr_uri='usb:',rx_gain_db=25,tx_gain_db=-30))['config']
         self.assertEqual(config['sdr_uri'],'usb:');self.assertEqual(config['rx_gain_db'],25)
         row=self.post('/api/gnss',dict(timestamp='00:00:00.123456',lat=20,lon=-155,alt=3,gps_qual=4))['data']

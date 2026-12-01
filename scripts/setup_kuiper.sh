@@ -16,14 +16,20 @@ PY
 "$radar_venv/bin/python" -m pip install -r "$radar_root/requirements-kuiper.txt"
 "$radar_venv/bin/python" - <<'PY'
 import struct
+import sys
 try:
     import numpy
-    import matplotlib
 except ImportError as error:
-    raise SystemExit('Missing native scientific packages: {}. Install python3-numpy and python3-matplotlib with apt, then rerun this helper.'.format(error))
+    raise SystemExit('NumPy is unavailable: {}. Rerun the Kuiper dependency installation in this venv.'.format(error))
 version = tuple(int(x) for x in numpy.__version__.split('.')[:2])
 if version < (1, 17):
     raise SystemExit('NumPy >=1.17 is required; this image supplies {}. Update the image scientific packages before running.'.format(numpy.__version__))
+if version >= (2, 0) and sys.version_info < (3, 13):
+    raise SystemExit('Legacy Kuiper Matplotlib requires NumPy 1.x. In this venv run: python -m pip install --force-reinstall "numpy>=1.17,<2", then rerun setup.')
+try:
+    import matplotlib
+except ImportError as error:
+    raise SystemExit('Matplotlib cannot load with NumPy {} from {}: {}. On legacy Kuiper install "numpy<2" in the venv. Python 3.13+ requires a NumPy-2-compatible Matplotlib build.'.format(numpy.__version__, numpy.__file__, error))
 try:
     import adi
 except ImportError as error:
