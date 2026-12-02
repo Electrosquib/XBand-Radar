@@ -400,6 +400,22 @@ class APITests(unittest.TestCase):
     def tearDown(self):
         self.app.extensions['cleanup']();self.temp.cleanup()
 
+    def test_bridge_loads_saved_settings_after_app_restart(self):
+        settings = dict(port='/dev/serial/by-id/test-rover', baud=230400, gga_hz=10)
+        (Path(self.temp.name) / 'gnss_settings.json').write_text(json.dumps(settings))
+        self.app.extensions['cleanup']()
+        self.app = web.create_app(self.temp.name)
+        self.client = self.app.test_client()
+        with patch.dict(web.os.environ, {}, clear=True), patch.object(web.subprocess, 'Popen') as launch:
+            launch.return_value.poll.return_value = None
+            self.post('/api/gnss/bridge/start')
+            env = launch.call_args[1]['env']
+            self.assertEqual(Path(env['RADAR_DATA_DIR']), Path(self.temp.name).resolve())
+            self.assertEqual(env['RADAR_GNSS_PORT'], settings['port'])
+            self.assertEqual(env['RADAR_GNSS_BAUD'], '230400')
+            self.assertEqual(env['RADAR_GNSS_GGA_HZ'], '10')
+            self.post('/api/gnss/bridge/stop')
+
     def post(self,path,body=None):
         result=self.client.post(path,json=body or {})
         self.assertEqual(result.status_code,200,result.get_json())

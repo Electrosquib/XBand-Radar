@@ -29,11 +29,19 @@ python -c 'import numpy, matplotlib; print(numpy.__version__, matplotlib.__versi
 bash scripts/setup_kuiper.sh
 ```
 
-Set the rover device before starting the server if using GNSS:
+For persistent GNSS connection settings, create `Data/gnss_settings.json` once on the Pi (replace the port with your device from `ls -l /dev/serial/by-id/`):
 
 ```sh
-export RADAR_GNSS_PORT=/dev/serial/by-id/your-rover-device
+cat > Data/gnss_settings.json <<'EOF'
+{
+  "port": "/dev/serial/by-id/your-rover-device",
+  "baud": 115200,
+  "gga_hz": 10
+}
+EOF
 ```
+
+The dashboard and standalone bridge load this file on each bridge start, including after a Pi reboot. With a custom data directory, the file belongs in `RADAR_DATA_DIR`; the dashboard passes its data directory to the child bridge. `RADAR_GNSS_PORT`, `RADAR_GNSS_BAUD` and `RADAR_GNSS_GGA_HZ` override the file when set. The default GGA rate is 10 Hz (supported choices: 1, 2, 5, 10, 20). The baud must match the receiver's existing serial configuration; the bridge does not change the receiver's UART baud. Configure the UM980's rover mode and run `SAVECONFIG` once to retain its own settings. Startup remains manual: start the radar server, then the positioning bridge from the Positioning tab. Do not run a serial terminal and the bridge against the same device simultaneously.
 
 For a fresh 64-bit host, install its platform libiio library, then use:
 
@@ -56,7 +64,7 @@ Use a single server process; the acquisition lock prevents two workers from cont
 
 1. In **Collection**, select the source. Open **Connections and RF parameters** to set both IIO URIs, sample rate, RF start, bandwidth, ramp/idle timing, receive/transmit gains, tone, mixer beat sign, and FFT oversampling. **Apply settings** while disconnected.
 2. Under **Fixed orientation and navigation**, set heading (clockwise from north), upward tilt, and the body-frame lever arm (forward, left, up). Enter measured navigation latency/uncertainty if available. No IMU is required.
-3. In **Positioning**, start the existing BLE RTCM bridge. `RADAR_GNSS_PORT`, `RADAR_GNSS_BAUD`, and `RADAR_API_URI` also configure a separately launched `Positioning/Rover/RTCMBridge.py`. This integration preserves the base firmware and correction transport.
+3. In **Positioning**, start the existing BLE RTCM bridge. It uses the saved `Data/gnss_settings.json` connection settings; environment variables can override them. `RADAR_API_URI` configures the destination for a separately launched `Positioning/Rover/RTCMBridge.py`. This integration preserves the base firmware and correction transport.
 4. Connect and preview. Adjust gains to avoid clipping, then disconnect/apply/reconnect if changes are needed. Display dB limits affect plots only.
 5. Hold the assembly stationary and run **Measure stationary phase** against a strong isolated reflector. Use a duration at least as long as the intended moving scan. For the simulator, set `simulator_speed_m_s` to `0` for this test.
 6. Name the scene, **Start recording**, and move slowly with fixed orientation. **Stop & save** finalizes the session. Browser closure does not stop recording; use the controls or stop the server explicitly.

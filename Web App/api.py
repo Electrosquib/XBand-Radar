@@ -20,6 +20,7 @@ from radar.service import RadarService
 from radar.imaging import ImagingJobs
 from radar.runtime import capabilities
 from radar.storage import safe_session, session_list
+from radar.gnss_config import load_gnss_config
 
 
 def create_app(data_root=None):
@@ -195,7 +196,11 @@ def create_app(data_root=None):
         elif action == 'start':
             if bridge['process'] and bridge['process'].poll() is None:
                 raise ValueError('Positioning bridge already running')
-            env = dict(os.environ, RADAR_API_URI='http://127.0.0.1:' + str(app.config.get('RADAR_PORT', 5000)) + '/api/gnss')
+            settings = load_gnss_config(data_root)
+            env = dict(os.environ, RADAR_DATA_DIR=str(data_root),
+                       RADAR_GNSS_PORT=settings['port'], RADAR_GNSS_BAUD=str(settings['baud']),
+                       RADAR_GNSS_GGA_HZ=str(settings['gga_hz']),
+                       RADAR_API_URI='http://127.0.0.1:' + str(app.config.get('RADAR_PORT', 5000)) + '/api/gnss')
             bridge['process'] = subprocess.Popen([sys.executable, str(ROOT / 'Positioning/Rover/RTCMBridge.py')], env=env)
         else:
             raise ValueError('Unknown bridge action')

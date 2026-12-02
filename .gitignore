@@ -225,4 +225,5 @@ Data/*/
 Data/navigation.sqlite3*
 Data/.acquisition.lock
 Data/settings.json
+Data/gnss_settings.json
 *.partial

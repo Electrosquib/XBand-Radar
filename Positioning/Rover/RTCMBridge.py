@@ -6,15 +6,21 @@ import pynmea2
 import requests
 import datetime
 import os
+import sys
+from pathlib import Path
 from functools import partial
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from radar.gnss_config import load_gnss_config
 
 async def run_blocking(function, *args, **kwargs):
     """Python 3.7-compatible executor bridge (asyncio.to_thread needs 3.9)."""
     return await asyncio.get_running_loop().run_in_executor(None, partial(function, *args, **kwargs))
 
-PORT = os.environ.get("RADAR_GNSS_PORT", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")
-BAUD = int(os.environ.get("RADAR_GNSS_BAUD", "115200"))
+GNSS_CONFIG = load_gnss_config()
+PORT = GNSS_CONFIG["port"]
+BAUD = GNSS_CONFIG["baud"]
+GGA_INTERVAL_S = 1 / GNSS_CONFIG["gga_hz"]
 SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 GPS_UTC_OFFSET = 18
@@ -265,7 +271,7 @@ async def bridge(verbose=False):
             print(data.hex(" "), flush=True)
     print("[+] Opening rover serial...", flush=True)
     with serial.Serial(PORT, BAUD, timeout=0, write_timeout=1) as rover:
-        for command in ("UNLOG", "CONFIG SBAS DISABLE", "GPGGA 1"):
+        for command in ("UNLOG", "CONFIG SBAS DISABLE", f"GPGGA {GGA_INTERVAL_S:g}"):
             await run_blocking(rover.write, (command + "\r\n").encode())
             await asyncio.sleep(0.1)
 
