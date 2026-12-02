@@ -46,17 +46,27 @@ def post_to_api(nmea, imu=None, API_URI=API_URI, raw_nmea=None):
         "ref_station_id": 0000,
     }
     """
+    timestamp = nmea.timestamp
+    if not isinstance(timestamp, datetime.time):
+        # A checksum-valid startup/no-fix GGA can still have an empty time.
+        # Reject this navigation sample without restarting the RTCM link.
+        raise ValueError("GGA has missing/invalid UTC time; waiting for receiver data")
+    latitude = float(nmea.latitude) if nmea.lat and nmea.lat_dir in ("N", "S") else None
+    longitude = float(nmea.longitude) if nmea.lon and nmea.lon_dir in ("E", "W") else None
+    quality = int(nmea.gps_qual or 0)
+    if latitude is None or longitude is None:
+        quality = 0
     nmea_data = {
-        "timestamp": nmea.timestamp.isoformat(timespec="microseconds"),
+        "timestamp": timestamp.isoformat(timespec="microseconds"),
         "raw_nmea": raw_nmea if raw_nmea is not None else str(nmea),
         "date_valid": False,
         "date_source": "GGA contains time of day only; host reception date retained separately",
         "source_received_monotonic_ns": time.monotonic_ns(),
         "source_received_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "lat": float(nmea.latitude),
-        "lon": float(nmea.longitude),
-        "gps_qual": int(nmea.gps_qual),
-        "num_sats": int(nmea.num_sats),
+        "lat": latitude,
+        "lon": longitude,
+        "gps_qual": quality,
+        "num_sats": int(nmea.num_sats or 0),
         "hdop": float(nmea.horizontal_dil) if nmea.horizontal_dil else None,
         "alt": float(nmea.altitude) if nmea.altitude is not None and nmea.altitude != "" else None,
         "geo_sep": float(nmea.geo_sep) if nmea.geo_sep else None,
@@ -223,6 +233,7 @@ class RTCMChecker:
 async def monitor_nmea(rover, checker):
     print("[+] NMEA monitor started", flush=True)
     buffer = bytearray()
+    last_invalid_report = None
     while True:
         data = rover.read(rover.in_waiting or 1)
         # if data:
@@ -233,13 +244,16 @@ async def monitor_nmea(rover, checker):
                 line, _, remaining = buffer.partition(b"\n")
                 buffer = bytearray(remaining)
                 text = line.decode("ascii", errors="replace").strip()
-                checker.update_nmea(text)
                 if text.split(",")[0].endswith("GGA"):
                     try:
+                        checker.update_nmea(text)
                         nmea = pynmea2.parse(text, check=True)
                         await run_blocking(post_to_api, nmea, raw_nmea=text)
                     except (pynmea2.ParseError, ValueError, TypeError) as error:
-                        print(f"Invalid GGA: {error}", flush=True)
+                        now = time.monotonic()
+                        if last_invalid_report is None or now - last_invalid_report >= 5:
+                            print(f"Invalid GGA skipped (RTCM forwarding continues): {error}", flush=True)
+                            last_invalid_report = now
             if len(buffer) > 16384:
                 buffer.clear()
         await asyncio.sleep(0.01)
