@@ -401,7 +401,8 @@ class APITests(unittest.TestCase):
         self.app.extensions['cleanup']();self.temp.cleanup()
 
     def test_bridge_loads_saved_settings_after_app_restart(self):
-        settings = dict(port='/dev/serial/by-id/test-rover', baud=230400, gga_hz=10)
+        settings = dict(port='/dev/serial/by-id/test-rover', baud=230400, gga_hz=10,
+                        base_address='20:6E:F1:6A:58:F2')
         (Path(self.temp.name) / 'gnss_settings.json').write_text(json.dumps(settings))
         self.app.extensions['cleanup']()
         self.app = web.create_app(self.temp.name)
@@ -414,6 +415,7 @@ class APITests(unittest.TestCase):
             self.assertEqual(env['RADAR_GNSS_PORT'], settings['port'])
             self.assertEqual(env['RADAR_GNSS_BAUD'], '230400')
             self.assertEqual(env['RADAR_GNSS_GGA_HZ'], '10')
+            self.assertEqual(env['RADAR_GNSS_BASE_ADDRESS'], settings['base_address'])
             self.post('/api/gnss/bridge/stop')
 
     def post(self,path,body=None):

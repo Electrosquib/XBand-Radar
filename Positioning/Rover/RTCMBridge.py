@@ -1,7 +1,8 @@
 import asyncio
+import argparse
 import time
 import serial
-from bleak import BleakClient, BleakScanner
+from bleak import BleakClient
 import pynmea2
 import requests
 import datetime
@@ -12,6 +13,7 @@ from functools import partial
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from radar.gnss_config import load_gnss_config
+from radar.ble_base import scan_base
 
 async def run_blocking(function, *args, **kwargs):
     """Python 3.7-compatible executor bridge (asyncio.to_thread needs 3.9)."""
@@ -243,15 +245,7 @@ async def monitor_nmea(rover, checker):
         await asyncio.sleep(0.01)
 
 async def bridge(verbose=False):
-    print("[+] Scanning for base...", flush=True)
-    device = await BleakScanner.find_device_by_filter(
-        lambda _, adv: SERVICE_UUID in [
-            uuid.lower() for uuid in (adv.service_uuids or [])
-        ],
-        timeout=30,
-    )
-    if device is None:
-        raise RuntimeError("Base not found")
+    device = await scan_base(GNSS_CONFIG["base_address"])
 
     queue = asyncio.Queue(maxsize=2048)
     disconnected = asyncio.Event()
@@ -281,6 +275,7 @@ async def bridge(verbose=False):
                 device,
                 disconnected_callback=lambda _: loop.call_soon_threadsafe(disconnected.set),
             ) as client:
+                print("[+] BLE connected; subscribing to RTCM notifications...", flush=True)
                 await client.start_notify(TX_UUID, receive)
                 print("[+] Connected. Forwarding RTCM.", flush=True)
                 total = 0
@@ -331,7 +326,16 @@ async def main(verbose=False):
             await asyncio.sleep(3)
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="UM980 rover BLE correction bridge")
+    parser.add_argument('--scan', action='store_true', help='Show a 15-second BLE scan without opening the rover or connecting')
+    parser.add_argument('--verbose', action='store_true', help='Print RTCM transport and CRC diagnostics')
+    args = parser.parse_args()
     try:
-        asyncio.run(main(verbose=False))
+        if args.scan:
+            asyncio.run(scan_base(GNSS_CONFIG["base_address"], timeout=15, diagnostic=True))
+        else:
+            asyncio.run(main(verbose=args.verbose))
     except KeyboardInterrupt:
         pass
+    except Exception as error:
+        parser.exit(1, f"{error}\n")

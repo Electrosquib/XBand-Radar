@@ -36,12 +36,15 @@ cat > Data/gnss_settings.json <<'EOF'
 {
   "port": "/dev/serial/by-id/your-rover-device",
   "baud": 115200,
-  "gga_hz": 10
+  "gga_hz": 10,
+  "base_address": ""
 }
 EOF
 ```
 
 The dashboard and standalone bridge load this file on each bridge start, including after a Pi reboot. With a custom data directory, the file belongs in `RADAR_DATA_DIR`; the dashboard passes its data directory to the child bridge. `RADAR_GNSS_PORT`, `RADAR_GNSS_BAUD` and `RADAR_GNSS_GGA_HZ` override the file when set. The default GGA rate is 10 Hz (supported choices: 1, 2, 5, 10, 20). The baud must match the receiver's existing serial configuration; the bridge does not change the receiver's UART baud. Configure the UM980's rover mode and run `SAVECONFIG` once to retain its own settings. Startup remains manual: start the radar server, then the positioning bridge from the Positioning tab. Do not run a serial terminal and the bridge against the same device simultaneously.
+
+Optionally set `base_address` to your confirmed BLE base address (for example `20:6E:F1:6A:58:F2`), or override it with `RADAR_GNSS_BASE_ADDRESS`. When set, discovery matches that exact device instead of requiring its service UUID in each advertisement; the RTCM notification characteristic is still required when connecting. An empty address retains automatic Nordic UART service discovery. Stop the positioning bridge before running `python Positioning/Rover/RTCMBridge.py --scan` for a 15-second diagnostic scan. It lists nearby addresses, names, RSSI and advertised UUIDs without opening the rover or connecting. Discovery failures report how many devices and Nordic UART advertisers were seen. This helps separate discovery/filtering issues from connection failures; selecting an address cannot repair an RF/controller connection failure.
 
 For a fresh 64-bit host, install its platform libiio library, then use:
 

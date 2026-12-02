@@ -200,6 +200,7 @@ def create_app(data_root=None):
             env = dict(os.environ, RADAR_DATA_DIR=str(data_root),
                        RADAR_GNSS_PORT=settings['port'], RADAR_GNSS_BAUD=str(settings['baud']),
                        RADAR_GNSS_GGA_HZ=str(settings['gga_hz']),
+                       RADAR_GNSS_BASE_ADDRESS=settings['base_address'],
                        RADAR_API_URI='http://127.0.0.1:' + str(app.config.get('RADAR_PORT', 5000)) + '/api/gnss')
             bridge['process'] = subprocess.Popen([sys.executable, str(ROOT / 'Positioning/Rover/RTCMBridge.py')], env=env)
         else:
